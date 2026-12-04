@@ -268,13 +268,25 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
           background-color: #dce7e4;
           background-image: url('/art/corridor.png');
           background-size: cover;
-          background-position: right 30%;
+          background-position: right 22%;
           background-repeat: no-repeat;
           display: flex;
           align-items: center;
-          padding: 20px clamp(16px, 4vw, 48px);
+          padding: 24px clamp(16px, 4vw, 48px) 56px;
+        }
+        .search-cover::before {
+          content: '';
+          position: absolute;
+          inset: 0;
+          pointer-events: none;
+          z-index: 0;
+          background:
+            linear-gradient(180deg, rgba(19, 39, 68, 0) 68%, rgba(19, 39, 68, 0.22) 100%),
+            linear-gradient(95deg, rgba(19, 39, 68, 0.26) 0%, rgba(19, 39, 68, 0.08) 48%, rgba(19, 39, 68, 0) 78%);
         }
         .search-wrap {
+          position: relative;
+          z-index: 1;
           width: min(1280px, 100%);
           margin: 0 auto;
           display: flex;
@@ -284,32 +296,51 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
         }
         .search-phone-art {
           display: none;
+          position: relative;
           width: 100%;
-          height: 185px;
-          object-fit: cover;
-          object-position: right center;
-          border-radius: 14px;
-          border: 1px solid var(--border);
+          height: 192px;
+          background-image: url('/art/corridor.png');
+          background-size: cover;
+          background-position: 65% 65%;
+          background-repeat: no-repeat;
+          border-radius: 16px;
+          border: 1px solid rgba(255, 255, 255, 0.85);
+          box-shadow: 0 10px 28px rgba(19, 39, 68, 0.12);
+          overflow: hidden;
+        }
+        .search-phone-art::after {
+          content: '';
+          position: absolute;
+          inset: 0;
+          pointer-events: none;
+          background: linear-gradient(180deg, rgba(19, 39, 68, 0) 52%, rgba(250, 248, 243, 0.9) 100%);
         }
         .search-panel {
           width: 100%;
           max-width: 480px;
           min-width: 0;
           background: #ffffff;
-          border: 1px solid var(--border);
+          border: 1px solid rgba(255, 255, 255, 0.9);
           border-radius: var(--radius);
-          box-shadow: var(--shadow-lg);
+          box-shadow: 0 24px 60px rgba(19, 39, 68, 0.22), 0 2px 8px rgba(19, 39, 68, 0.08);
           padding: 20px 22px;
         }
         .search-caption {
-          margin-left: auto;
+          position: absolute;
+          right: clamp(16px, 4vw, 48px);
+          bottom: 18px;
+          z-index: 1;
           font-size: 12px;
           font-weight: 600;
+          letter-spacing: 0.01em;
           color: #132744;
-          background: rgba(255, 255, 255, 0.88);
-          padding: 4px 10px;
+          background: rgba(255, 255, 255, 0.78);
+          backdrop-filter: blur(12px);
+          -webkit-backdrop-filter: blur(12px);
+          padding: 6px 14px;
           border-radius: 999px;
-          border: 1px solid var(--border);
+          border: 1px solid rgba(255, 255, 255, 0.65);
+          box-shadow: 0 4px 16px rgba(19, 39, 68, 0.12);
         }
         .seg-group {
           display: grid;
@@ -357,24 +388,34 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
             padding: 14px 12px 24px;
             display: block;
           }
+          .search-cover::before {
+            display: none;
+          }
           .search-phone-art {
             display: block;
           }
           .search-panel {
             max-width: 100%;
             padding: 18px 16px;
+            border: 1px solid var(--border);
             box-shadow: var(--shadow);
           }
           .search-caption {
+            position: static;
+            display: inline-block;
+            margin-top: 12px;
             margin-left: 0;
+            background: rgba(255, 255, 255, 0.88);
+            border: 1px solid var(--border);
+            box-shadow: none;
           }
         }
       `}</style>
 
       <div className="search-wrap">
-        <img
-          src="/art/corridor.png"
-          alt="Illustrative Mumbai–Ahmedabad high-speed rail corridor"
+        <div
+          role="img"
+          aria-label="Illustrative Mumbai–Ahmedabad high-speed rail corridor"
           className="search-phone-art"
         />
 
@@ -766,8 +807,9 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
           </div>
         </div>
 
-        <span className="search-caption">Illustrative corridor · Sample services · All times IST</span>
       </div>
+
+      <span className="search-caption">Boisar → Surat → Ahmedabad · Sample high-speed corridor · IST</span>
     </section>
   );
 }
