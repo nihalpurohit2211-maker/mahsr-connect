@@ -7,10 +7,11 @@ function fmtFare(n: number) { return new Intl.NumberFormat('en-IN', { style: 'cu
 export default function Review({ navigate }: { navigate: (to: string) => void }) {
   const { sessionId, scenario } = useApp();
   const rawJourney = sessionStorage.getItem('mahsr_selected_journey');
+  const rawSeats = sessionStorage.getItem('mahsr_seats');
   const rawSeat = sessionStorage.getItem('mahsr_seat');
   const party = parseInt(sessionStorage.getItem('mahsr_party') || '1', 10);
   const journey = rawJourney ? JSON.parse(rawJourney) : null;
-  const seat = rawSeat ? JSON.parse(rawSeat) : null;
+  const seats = rawSeats ? JSON.parse(rawSeats) : (rawSeat ? [rawSeat] : null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -19,41 +20,42 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
   const first = journey?.legs?.[0];
   const last = journey?.legs[journey.legs.length - 1];
 
-  // One hold entry per segment so the whole journey is held atomically; per-segment
-  // times/fares come from the scenario timetable (server is the price authority).
   const segmentSeats = (): any[] => {
-    const seats: any[] = [];
-    if (!journey || !seat) return seats;
+    const out: any[] = [];
+    if (!journey || !seats) return out;
     for (const leg of journey.legs) {
       const svc = scenario?.services?.find((s) => s.id === leg.serviceId);
       const stops = svc?.stops;
       for (let seg = leg.segmentStart; seg <= leg.segmentEnd; seg++) {
         const segFare = stops ? (svc?.segmentFares?.[seg] || 0) : 0;
-        seats.push({
-          serviceId: leg.serviceId,
-          segmentIndex: seg,
-          coach: seat.coach,
-          seat: seat.seat,
-          from: stops ? stops[seg].station : leg.from,
-          to: stops ? stops[seg + 1].station : leg.to,
-          dep: stops ? stops[seg].dep : leg.dep,
-          arr: stops ? stops[seg + 1].arr : leg.arr,
-          fare: segFare,
-        });
+        for (const s of seats) {
+          out.push({
+            serviceId: leg.serviceId,
+            segmentIndex: seg,
+            coach: s.coach,
+            seat: s.seat,
+            from: stops ? stops[seg].station : leg.from,
+            to: stops ? stops[seg + 1].station : leg.to,
+            dep: stops ? stops[seg].dep : leg.dep,
+            arr: stops ? stops[seg + 1].arr : leg.arr,
+            fare: segFare,
+          });
+        }
       }
     }
-    return seats;
+    return out;
   };
-  const perSeat = segmentSeats().reduce((s, x) => s + (x.fare || 0), 0);
-  const total = perSeat * party;
+  const firstSeat = seats?.[0];
+  const perSeat = segmentSeats().filter((x) => x.coach === firstSeat?.coach && x.seat === firstSeat?.seat).reduce((s, x) => s + (x.fare || 0), 0);
+  const total = perSeat * (seats?.length || 1);
 
   const confirm = async () => {
     if (!name.trim()) { setError('Please enter the passenger name.'); return; }
-    if (!seat) { setError('No seat selected.'); return; }
+    if (!seats || seats.length === 0) { setError('No seat selected.'); return; }
     setBusy(true); setError('');
     try {
       const hold = await api.hold({
-        journeyId: first?.serviceId || seat.serviceId,
+        journeyId: first?.serviceId || seats[0].serviceId,
         revision: 1,
         seats: segmentSeats(),
         ownerSession: sessionId,
@@ -63,7 +65,7 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
       const b = await api.book({
         holdId: hold.holdId,
         ownerSession: sessionId,
-        passengers: [{ name: name.trim() }],
+        passengers: seats.map((s: any) => ({ name: name.trim() + (seats.length > 1 ? ' (' + s.coach + '/' + s.seat + ')' : '') })),
         idempotencyKey: 'bk_' + crypto.randomUUID(),
       });
       sessionStorage.setItem('mahsr_booking_id', b.bookingId);
@@ -71,7 +73,7 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
       navigate('/ticket/' + b.bookingId);
     } catch (e: any) {
       setBusy(false);
-      setError(e.message || 'Booking failed. The seat may have been taken — refresh and choose again.');
+      setError(e.message || 'Booking failed. A seat may have been taken — refresh and choose again.');
     }
   };
 
@@ -98,8 +100,8 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
           </div>
           <div className="breakdown" style={{ marginTop: 12 }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: '#495E65', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Coach / seat</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#006B68', fontVariantNumeric: 'tabular-nums' }}>{seat?.coach}/{seat?.seat}</div>
-            <p style={{ fontSize: 12.5, color: '#495E65', marginTop: 4 }}>Window side · {party} passenger{party > 1 ? 's' : ''}</p>
+            <div style={{ fontSize: 16, fontWeight: 800, color: '#006B68', fontVariantNumeric: 'tabular-nums' }}>{seats!.map((s: any) => s.coach + '/' + s.seat).join(', ')}</div>
+            <p style={{ fontSize: 12.5, color: '#495E65', marginTop: 4 }}>{seats!.length} seat{seats!.length > 1 ? 's' : ''} · {party} passenger{party > 1 ? 's' : ''}</p>
           </div>
           <div className="breakdown" style={{ marginTop: 12 }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: '#495E65', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Passenger</div>
@@ -110,12 +112,12 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
         <div>
           <div className="breakdown">
             <div style={{ fontSize: 12, fontWeight: 700, color: '#495E65', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Fare breakdown</div>
-            <div className="breakdown-row"><span>Fare per seat × {party}</span><span className="nums">{fmtFare(perSeat)} × {party}</span></div>
+            <div className="breakdown-row"><span>Fare per seat × {seats!.length}</span><span className="nums">{fmtFare(perSeat)} × {seats!.length}</span></div>
             <div className="breakdown-row total"><span>Total</span><span className="nums">{fmtFare(total)}</span></div>
           </div>
           <div className="breakdown" style={{ marginTop: 12, background: '#E6F3EE', borderColor: '#b7dfdd' }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: '#005250', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Hold</div>
-            <p style={{ fontSize: 12.5, color: '#005250', lineHeight: 1.5, margin: 0 }}>Your seat is held for 10 minutes. Atomic hold — exactly one session wins a contested seat.</p>
+            <p style={{ fontSize: 12.5, color: '#005250', lineHeight: 1.5, margin: 0 }}>All seats held for 10 minutes. Atomic group hold — exactly one session wins a contested seat; partial booking never succeeds.</p>
           </div>
           <div style={{ marginTop: 16 }}>
             <button className="btn" disabled={busy || !name.trim()} style={{ width: '100%' }} onClick={confirm}>

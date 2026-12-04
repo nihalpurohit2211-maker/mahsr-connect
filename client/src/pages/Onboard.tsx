@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
+import Alerts from '../components/Alerts';
 
 const STOPS: any = { B: 'Boisar', S: 'Surat', A: 'Ahmedabad' };
 
@@ -83,6 +84,7 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
         </div>
         <div style={{ marginTop: 14 }}>
           <button className="btn-outline" onClick={() => navigate('/ticket/' + id)} style={{ minHeight: 46 }}>Open ticket / QR</button>
+        {trip && <Alerts tripId={trip.id || trip.tripId || trip.bookingId} />}
         </div>
       </div>
     </div>

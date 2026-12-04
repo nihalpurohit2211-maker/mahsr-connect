@@ -202,6 +202,7 @@ p, .route { color: var(--text-muted); }
 .seats-grid i:hover:not(.taken) { border-color: var(--teal); background: #eef7f6; }
 .seats-grid i.taken { background: #e3e8e4; color: #adb5b0; cursor: not-allowed; opacity: 0.6; }
 .seats-grid i.chosen { background: var(--amber); color: var(--ink-on-amber); border-color: #b37910; font-weight: 800; box-shadow: 0 0 0 3px rgba(247,181,59,0.35); }
+.seats-grid i.suggested { background: #E2F0EE; color: #006B68; border-color: var(--teal); font-weight: 800; }
 .seat-legend { font-size: 11.5px; color: var(--text-muted); margin-top: 6px; display: flex; gap: 16px; align-items: center; }
 .dot { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
 .dot.window { background: #2161A5; }

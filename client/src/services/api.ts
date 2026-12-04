@@ -16,7 +16,7 @@ export const api = {
   hold: (body: any) => json('/api/holds', { method: 'POST', body: JSON.stringify(body) }),
   book: (body: any) => json('/api/bookings', { method: 'POST', body: JSON.stringify(body) }),
   trip: (id: string) => json(`/api/trips/${encodeURIComponent(id)}`),
-  events: (id: string, after?: string) => json(`/api/trips/${encodeURIComponent(id)}/events?after=${after || ''}`),
+  events: (id: string, after?: string) => json(`/api/trips/${encodeURIComponent(id)}/events${after ? '?after=' + after : ''}`),
   demoEvent: (body: any) => json('/api/demo/events', { method: 'POST', body: JSON.stringify(body) }),
   guide: (body: any) => json('/api/guide', { method: 'POST', body: JSON.stringify(body) }),
   releaseExpiredHolds: () => json('/api/admin/release-expired-holds', { method: 'POST' }),

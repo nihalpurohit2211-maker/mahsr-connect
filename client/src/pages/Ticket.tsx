@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 import QRCode from 'qrcode';
+import Alerts from '../components/Alerts';
 
 function fmtFare(n: number) { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 }).format(n); }
 
@@ -50,18 +51,24 @@ export default function Ticket({ id, navigate }: { id: string; navigate: (to: st
             <div className="breakdown-row"><span>Time</span><span className="nums">{first?.dep} → {last?.arr}</span></div>
             <div className="breakdown-row total"><span>Total paid</span><span className="nums">{fmtFare(total)}</span></div>
             <div style={{ marginTop: 8, fontSize: 12.5, color: '#495E65' }}>
-              {legs.map((l: any, i: number) => (
-                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
-                  <span>{l.serviceId} {l.dep}→{l.arr}</span>
-                  <span style={{ fontWeight: 700, color: '#006B68' }}>{l.coach}/{l.seat}</span>
-                </div>
-              ))}
+              {legs.map((l: any, i: number) => {
+                const sameLeg = legs.filter((x: any) => x.serviceId === l.serviceId && x.dep === l.dep && x.arr === l.arr);
+                if (i > 0 && sameLeg.slice(0, i).some((x: any) => x.serviceId === l.serviceId && x.dep === l.dep && x.arr === l.arr)) return null;
+                const seats = sameLeg.map((x: any) => x.coach + '/' + x.seat).join(', ');
+                return (
+                  <div key={i} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
+                    <span>{l.serviceId} {l.dep}→{l.arr}</span>
+                    <span style={{ fontWeight: 700, color: '#006B68' }}>{seats}</span>
+                  </div>
+                );
+              })}
             </div>
           </div>
           <div className="breakdown">
+          {trip && <Alerts tripId={trip.id || trip.tripId || trip.bookingId} />}
             <p style={{ fontSize: 12, color: '#495E65', marginBottom: 8 }}>Booking reference</p>
             <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: 3, fontVariantNumeric: 'tabular-nums', marginBottom: 10, wordBreak: 'break-all' }}>{trip.bookingId}</div>
-            <p style={{ fontSize: 12, color: '#495E65' }}>Show this reference at the station. Seat {first?.coach}/{first?.seat} is yours for this journey.</p>
+            <p style={{ fontSize: 12, color: '#495E65' }}>Show this reference at the station. Seat{legs.length > 1 ? 's' : ''} {[...new Set(legs.map((l: any) => l.coach + '/' + l.seat))].join(', ')} is yours for this journey.</p>
           </div>
           <div style={{ marginTop: 10 }}>
             <button className="btn" onClick={() => navigate('/trip/' + id)} style={{ width: '100%' }}>Open My Trip</button>

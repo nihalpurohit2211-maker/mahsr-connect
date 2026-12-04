@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
+import Alerts from '../components/Alerts';
 
 function fmtFare(n: number) { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 }).format(n); }
 
@@ -40,6 +41,9 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
   const legs = trip.legs || [];
   const first = legs[0];
   const last = legs[legs.length - 1];
+  const firstLegSeats = legs.filter((l: any) => l.serviceId === first?.serviceId && l.dep === first?.dep && l.arr === first?.arr)
+    .map((l: any) => l.coach + '/' + l.seat).join(', ');
+  const uniqueLegs = legs.filter((l: any, i: number, a: any[]) => a.findIndex((x: any) => x.serviceId === l.serviceId && x.dep === l.dep && x.arr === l.arr) === i);
   const nextAction = trip.status === 'booked' ? 'Proceed to the station' : trip.status === 'at station' ? 'Go to the platform' : trip.status === 'boarded' ? 'You are on board' : 'Review your trip';
 
   return (
@@ -59,8 +63,8 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
             <span style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{last?.arr}</span>
           </div>
           <div style={{ color: '#495E65', fontSize: 13, marginBottom: 8 }}>{first?.serviceId} · {first?.fromStation} → {last?.toStation}</div>
-          <div style={{ fontWeight: 700, color: '#006B68' }}>Coach {first?.coach} · Seat {first?.seat} · Platform {trip.platform}</div>
-          <div style={{ fontSize: 12.5, color: '#495E65', marginTop: 6 }}>{legs.map((l: any, i: number) => `${l.serviceId} ${l.fromStation}→${l.toStation}`).join('  ·  ')}</div>
+          <div style={{ fontWeight: 700, color: '#006B68' }}>Coach {first?.coach} · Seat {firstLegSeats} · Platform {trip.platform}</div>
+          <div style={{ fontSize: 12.5, color: '#495E65', marginTop: 6 }}>{uniqueLegs.map((l: any) => `${l.serviceId} ${l.fromStation}→${l.toStation}`).join('  ·  ')}</div>
           {trip.zone && <div style={{ fontSize: 12.5, color: '#495E65', marginTop: 4 }}>Boarding zone {trip.zone}</div>}
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
@@ -75,6 +79,7 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
         <div style={{ marginTop: 14, border: '1px solid var(--border)', borderRadius: 12, padding: 12, background: '#F4E7C7', fontSize: 12, color: '#7a5a0a' }}>
           <strong>Demo mode:</strong> Platform/coach zones come from the simulated timetable.
         </div>
+        {trip && <Alerts tripId={trip.id || trip.tripId || trip.bookingId} />}
       </div>
     </div>
   );

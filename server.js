@@ -608,7 +608,7 @@ app.get('/api/trips/:id/events', (req, res) => {
   let filtered = rows;
   if (after != null) {
     const n = parseInt(after, 10);
-    filtered = rows.filter((r) => r.id > n);
+    if (!isNaN(n)) filtered = rows.filter((r) => r.id > n);
   }
   res.json({ tripId: id, revision: 1, events: filtered, count: filtered.length });
 });
