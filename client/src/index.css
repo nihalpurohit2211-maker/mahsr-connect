@@ -1429,8 +1429,8 @@ div:has(+ .seatgrid) > span:nth-child(3) {
 .date-track-picker {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: 6px;
+  padding: 8px 10px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1494,15 +1494,57 @@ div:has(+ .seatgrid) > span:nth-child(3) {
   min-width: 0;
 }
 
+.date-quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.date-step-btn {
+  min-height: 34px;
+  min-width: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.date-step-btn:hover:not(:disabled) {
+  border-color: var(--teal);
+  color: var(--teal-dark);
+  background: var(--teal-soft);
+}
+
+.date-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .date-track-scroll {
   width: 100%;
   max-width: 100%;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 4px;
-  scrollbar-width: thin;
+  padding: 0 8px 2px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+}
+
+.date-track-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .date-track-inner {
@@ -1571,8 +1613,8 @@ div:has(+ .seatgrid) > span:nth-child(3) {
   width: 88px;
   min-width: 88px;
   flex: 0 0 88px;
-  min-height: 48px;
-  padding: 6px 4px;
+  min-height: 44px;
+  padding: 5px 4px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: #fff;

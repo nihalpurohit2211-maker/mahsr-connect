@@ -268,11 +268,11 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
           background-color: #dce7e4;
           background-image: url('/art/corridor.png');
           background-size: cover;
-          background-position: right 72%;
+          background-position: right 30%;
           background-repeat: no-repeat;
           display: flex;
           align-items: center;
-          padding: 28px clamp(16px, 4vw, 48px);
+          padding: 20px clamp(16px, 4vw, 48px);
         }
         .search-wrap {
           width: min(1280px, 100%);
@@ -299,7 +299,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
           border: 1px solid var(--border);
           border-radius: var(--radius);
           box-shadow: var(--shadow-lg);
-          padding: 22px 24px;
+          padding: 20px 22px;
         }
         .search-caption {
           margin-left: auto;
@@ -380,12 +380,12 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
 
         <div className="search-panel">
           <div className="eyebrow">{t('search.eyebrow')}</div>
-          <h1 style={{ fontSize: 'clamp(24px, 2.8vw, 32px)', marginBottom: 4 }}>{t('search.title')}</h1>
-          <p style={{ fontSize: 14, marginBottom: 16 }}>
+          <h1 style={{ fontSize: 'clamp(22px, 2.6vw, 30px)', marginBottom: 2 }}>{t('search.title')}</h1>
+          <p style={{ fontSize: 13.5, marginBottom: 12 }}>
             {t('search.subtitle')}
           </p>
 
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {/* Route */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 8, alignItems: 'end' }}>
               <div className="field" style={{ marginBottom: 0 }}>
@@ -453,20 +453,44 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                       Mar 2027
                     </button>
                   </div>
-                  <input
-                    type="date"
-                    className="date-jump-input"
-                    min={MIN_DATE}
-                    max={MAX_DATE}
-                    value={date}
-                    aria-label="Jump to travel date"
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val && OPERATING_DATES.some((d) => d.value === val)) {
-                        setDate(val);
+                  <div className="date-quick-actions">
+                    <input
+                      type="date"
+                      className="date-jump-input"
+                      min={MIN_DATE}
+                      max={MAX_DATE}
+                      value={date}
+                      aria-label="Jump to travel date"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val && OPERATING_DATES.some((d) => d.value === val)) {
+                          setDate(val);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="date-step-btn"
+                      aria-label="Previous day"
+                      title="Previous day"
+                      disabled={activeDateIndex <= 0}
+                      onClick={() => setDate(OPERATING_DATES[Math.max(0, activeDateIndex - 1)].value)}
+                    >
+                      ‹
+                    </button>
+                    <button
+                      type="button"
+                      className="date-step-btn"
+                      aria-label="Next day"
+                      title="Next day"
+                      disabled={activeDateIndex >= OPERATING_DATES.length - 1}
+                      onClick={() =>
+                        setDate(OPERATING_DATES[Math.min(OPERATING_DATES.length - 1, activeDateIndex + 1)].value)
                       }
-                    }}
-                  />
+                    >
+                      ›
+                    </button>
+                  </div>
                 </div>
                 <div className="date-track-scroll">
                   <div className="date-track-inner">
@@ -672,7 +696,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
           </form>
 
           {/* Inline Assisted Planning */}
-          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border-soft)' }}>
+          <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border-soft)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
