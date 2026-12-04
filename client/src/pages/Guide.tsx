@@ -3,8 +3,10 @@ import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 
 const STATION_NAMES: Record<string, string> = {
+  M: 'Mumbai BKC',
   B: 'Boisar',
   S: 'Surat',
+  V: 'Vadodara',
   A: 'Ahmedabad',
 };
 
@@ -28,7 +30,7 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
   const [mode, setMode] = useState<'bullet' | 'regular' | 'both'>('bullet');
 
   const tripChips = ['Which platform?', 'How do I get there?', 'Repeat', 'Where is my seat?'];
-  const planChips = ['Boisar to Ahmedabad on 29 Jan', '28 Jan bullet under ₹1000'];
+  const planChips = ['Mumbai BKC to Ahmedabad on 29 Jan', 'Boisar to Vadodara via Surat', '28 Jan bullet under ₹1000'];
 
   const ask = async (q: string) => {
     if (!q.trim()) return;
@@ -36,7 +38,14 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
     setFollowup(null);
     setProvider(null);
     try {
-      const res: any = await api.guide({ intent: q, tripId, lastLandmark: '', query: q });
+      const chatHistory = history
+        .slice(0, 3)
+        .reverse()
+        .flatMap((h) => [
+          { role: 'user' as const, content: h.q },
+          { role: 'assistant' as const, content: h.a },
+        ]);
+      const res: any = await api.guide({ tripId, lastLandmark: '', query: q, history: chatHistory });
       const text = res.spoken || (typeof res.answer === 'string' ? res.answer : '') || '';
       setAnswer(text);
       setFollowup(res.followup || null);

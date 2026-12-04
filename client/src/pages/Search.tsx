@@ -8,8 +8,10 @@ interface StationOption {
 }
 
 const DEFAULT_STATIONS: StationOption[] = [
+  { code: 'M', name: 'Mumbai BKC' },
   { code: 'B', name: 'Boisar' },
   { code: 'S', name: 'Surat' },
+  { code: 'V', name: 'Vadodara' },
   { code: 'A', name: 'Ahmedabad' },
 ];
 

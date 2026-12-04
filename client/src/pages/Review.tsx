@@ -4,8 +4,10 @@ import { useApp } from '../context/AppContext';
 import { api, ApiError } from '../services/api';
 
 const STATION_NAMES: Record<string, string> = {
+  M: 'Mumbai BKC',
   B: 'Boisar',
   S: 'Surat',
+  V: 'Vadodara',
   A: 'Ahmedabad',
 };
 
@@ -36,7 +38,7 @@ interface StoredSeat {
 }
 
 export default function Review({ navigate }: { navigate: (to: string) => void }) {
-  const { sessionId, scenario, setActiveTripId } = useApp();
+  const { sessionId, scenario, setActiveTripId, user } = useApp();
 
   const rawJourney = sessionStorage.getItem('mahsr_selected_journey');
   const rawSeats = sessionStorage.getItem('mahsr_seats');
@@ -75,11 +77,12 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
 
   const [name, setName] = useState(() => {
     try {
-      return sessionStorage.getItem('mahsr_passenger_name') || 'Aarav Mehta';
+      return user?.name || sessionStorage.getItem('mahsr_passenger_name') || 'Aarav Mehta';
     } catch {
-      return 'Aarav Mehta';
+      return user?.name || 'Aarav Mehta';
     }
   });
+  const [payMethod, setPayMethod] = useState<'upi' | 'card' | 'netbanking'>('upi');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [payQr, setPayQr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -105,8 +108,9 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
 
     previousFocusRef.current = document.activeElement as HTMLElement | null;
 
-    QRCode.toDataURL('https://www.youtube.com/', {
-      width: 160,
+    const upiUri = `upi://pay?pa=mahsr.demo@okicici&pn=MAHSR%20Connect%20Demo&am=${encodeURIComponent(String(railTotal))}&cu=INR&tn=Demo%20Booking%20No%20Real%20Payment`;
+    QRCode.toDataURL(upiUri, {
+      width: 170,
       margin: 2,
       color: { dark: '#132744', light: '#FFFFFF' },
     })
@@ -648,38 +652,109 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
             </p>
 
             <div
-              style={{
-                border: '1px solid var(--border)',
-                borderRadius: 12,
-                padding: 12,
-                background: '#FAF8F3',
-                textAlign: 'center',
-                marginBottom: 14,
-              }}
+              role="tablist"
+              aria-label="Demo payment method"
+              style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6, marginBottom: 12 }}
             >
-              <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Optional mock payment QR
-              </div>
-              {payQr && (
-                <img
-                  src={payQr}
-                  alt="Demo QR opens YouTube"
+              {[
+                { id: 'upi' as const, label: 'UPI QR' },
+                { id: 'card' as const, label: 'Card' },
+                { id: 'netbanking' as const, label: 'NetBanking' },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={payMethod === m.id}
+                  className={payMethod === m.id ? 'seg-btn active' : 'seg-btn'}
                   style={{
-                    width: 140,
-                    height: 140,
-                    display: 'block',
-                    margin: '0 auto 8px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: '#fff',
-                    padding: 4,
+                    minHeight: 44,
+                    border: payMethod === m.id ? '2px solid var(--teal)' : '1px solid var(--border)',
+                    borderRadius: 10,
+                    background: payMethod === m.id ? 'var(--teal-soft)' : '#fff',
+                    fontWeight: 700,
+                    fontSize: 13,
+                    color: payMethod === m.id ? 'var(--teal-dark)' : 'var(--navy)',
                   }}
-                />
-              )}
-              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-muted)' }}>
-                Demo QR opens YouTube. No payment.
-              </div>
+                  onClick={() => setPayMethod(m.id)}
+                >
+                  {m.label}
+                </button>
+              ))}
             </div>
+
+            {payMethod === 'upi' && (
+              <div
+                style={{
+                  border: '1px solid var(--border)',
+                  borderRadius: 12,
+                  padding: 12,
+                  background: '#FAF8F3',
+                  textAlign: 'center',
+                  marginBottom: 14,
+                }}
+              >
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--teal-dark)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  UPI QR · {fmtFare(railTotal)} (Demo)
+                </div>
+                {payQr && (
+                  <img
+                    src={payQr}
+                    alt={`Demo UPI QR for ${fmtFare(railTotal)}`}
+                    style={{
+                      width: 150,
+                      height: 150,
+                      display: 'block',
+                      margin: '0 auto 8px',
+                      borderRadius: 8,
+                      border: '1px solid var(--border)',
+                      background: '#fff',
+                      padding: 4,
+                    }}
+                  />
+                )}
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--navy)' }}>
+                  mahsr.demo@okicici · {fmtFare(railTotal)}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Demo UPI QR with exact rail fare. No real money debited.
+                </div>
+              </div>
+            )}
+
+            {payMethod === 'card' && (
+              <div
+                style={{
+                  border: '1px solid var(--border)',
+                  borderRadius: 12,
+                  padding: 14,
+                  background: '#FAF8F3',
+                  marginBottom: 14,
+                  fontSize: 13,
+                }}
+              >
+                <div style={{ fontWeight: 700, color: 'var(--navy)', marginBottom: 4 }}>Demo Visa / RuPay Card</div>
+                <div className="tabular" style={{ color: 'var(--text-muted)' }}>•••• •••• •••• 4242 · Exp 12/29</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>Simulated checkout — no card is charged.</div>
+              </div>
+            )}
+
+            {payMethod === 'netbanking' && (
+              <div
+                style={{
+                  border: '1px solid var(--border)',
+                  borderRadius: 12,
+                  padding: 14,
+                  background: '#FAF8F3',
+                  marginBottom: 14,
+                  fontSize: 13,
+                }}
+              >
+                <div style={{ fontWeight: 700, color: 'var(--navy)', marginBottom: 4 }}>Demo NetBanking</div>
+                <div style={{ color: 'var(--text-muted)' }}>Instant corridor settlement · {fmtFare(railTotal)}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>Simulated checkout — no bank redirect occurs.</div>
+              </div>
+            )}
 
             {error && (
               <div className="status error" role="alert" style={{ marginBottom: 12 }}>

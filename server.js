@@ -1612,20 +1612,26 @@ function parseGuideQuery(raw) {
   // Station parsing
   const stationPositions = [];
   const stationPatterns = [
+    { id: 'M', name: 'mumbai' },
+    { id: 'M', name: 'bkc' },
     { id: 'B', name: 'boisar' },
     { id: 'S', name: 'surat' },
+    { id: 'V', name: 'vadodara' },
+    { id: 'V', name: 'baroda' },
     { id: 'A', name: 'ahmedabad' },
   ];
   for (const sp of stationPatterns) {
     const idx = q.indexOf(sp.name);
-    if (idx >= 0) stationPositions.push({ id: sp.id, idx });
+    if (idx >= 0 && !stationPositions.some((p) => p.id === sp.id)) {
+      stationPositions.push({ id: sp.id, idx, matchName: sp.name });
+    }
   }
   stationPositions.sort((a, b) => a.idx - b.idx);
   if (stationPositions.length >= 2) {
     parsedFields.from = stationPositions[0].id;
     parsedFields.to = stationPositions[1].id;
   } else if (stationPositions.length === 1) {
-    if (q.includes('to ' + stationPatterns.find((p) => p.id === stationPositions[0].id).name)) {
+    if (q.includes('to ' + stationPositions[0].matchName)) {
       parsedFields.to = stationPositions[0].id;
       if (parsedFields.to !== 'B') parsedFields.from = 'B';
     } else {
@@ -1634,7 +1640,7 @@ function parseGuideQuery(raw) {
   }
 
   // Unknown place check
-  const knownUnsupported = ['mumbai', 'pune', 'delhi', 'vadodara', 'baroda', 'thane', 'vapi', 'bharuch'];
+  const knownUnsupported = ['pune', 'delhi', 'thane', 'vapi', 'bharuch', 'nashik', 'nagpur'];
   for (const place of knownUnsupported) {
     if (q.includes(place)) {
       unknownPlace = place[0].toUpperCase() + place.slice(1);
@@ -1694,17 +1700,17 @@ function buildGuideSystemPrompt(trip, legs, demoState) {
     `- Services:\n  ${servicesLine}`,
     `- ${firstMileLine}`,
     `- ${lastMileLine}${tripLine}`,
-    'If the user mentions any station outside Boisar (B), Surat (S), or Ahmedabad (A), state that only Boisar, Surat, and Ahmedabad are supported and ask which of them they are travelling between.',
+    'If the user mentions any station outside Mumbai BKC (M), Boisar (B), Surat (S), Vadodara (V), or Ahmedabad (A), state that only those 5 corridor stations are supported and ask which of them they are travelling between.',
     'If the user asks for 2027-01-28 (28 Jan) on bullet/H1, note that H1 has 0 through-seats on 28 Jan and suggest checking 29 Jan (8 seats) or 30 Jan (14 seats) or alternative connections.',
     'Return ONLY valid JSON (no markdown fences, no extra text):',
-    '{"spoken": string, "followup": string|null, "parsedFields": {"from"?: "B"|"S"|"A", "to"?: "B"|"S"|"A", "date"?: "2027-01-28"|"2027-01-29"|"2027-01-30", "mode"?: "bullet"|"regular"|"all", "budget"?: number|null, "sort"?: "cheapest"|"fastest"|"effort", "stepFree"?: boolean}}',
+    '{"spoken": string, "followup": string|null, "parsedFields": {"from"?: "M"|"B"|"S"|"V"|"A", "to"?: "M"|"B"|"S"|"V"|"A", "date"?: "YYYY-MM-DD", "mode"?: "bullet"|"regular"|"all", "budget"?: number|null, "sort"?: "cheapest"|"fastest"|"effort", "stepFree"?: boolean}}',
   ].join('\n');
 }
 
 function sanitizeParsedFields(raw, baseline) {
   const out = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  const validStations = new Set(['B', 'S', 'A']);
+  const validStations = new Set(['M', 'B', 'S', 'V', 'A']);
   const validModes = new Set(['bullet', 'regular', 'all']);
   const validSorts = new Set(['cheapest', 'fastest', 'effort']);
 
@@ -1780,6 +1786,12 @@ app.post('/api/guide', async (req, res) => {
     try {
       const model = process.env.NVIDIA_MODEL || 'nvidia/nemotron-3.5-super-vl-120b-a12b';
       const systemPrompt = buildGuideSystemPrompt(trip, legs, demoState);
+      const historyMsgs = Array.isArray(req.body.history)
+        ? req.body.history
+            .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+            .slice(-6)
+            .map((m) => ({ role: m.role, content: m.content.trim() }))
+        : [];
       const callNemotron = async (reasoningEffort, timeoutMs) => {
         const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
           method: 'POST',
@@ -1794,6 +1806,7 @@ app.post('/api/guide', async (req, res) => {
             max_tokens: 450,
             messages: [
               { role: 'system', content: systemPrompt },
+              ...historyMsgs,
               { role: 'user', content: query.trim() },
             ],
           }),

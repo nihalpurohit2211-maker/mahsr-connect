@@ -12,6 +12,12 @@
   "clock": "07:35",
   "stations": [
     [
+      "M",
+      "Mumbai BKC",
+      19.06,
+      72.86
+    ],
+    [
       "B",
       "Boisar",
       19.8,
@@ -22,6 +28,12 @@
       "Surat",
       21.17,
       72.83
+    ],
+    [
+      "V",
+      "Vadodara",
+      22.31,
+      73.18
     ],
     [
       "A",
@@ -143,6 +155,86 @@
         210,
         240
       ]
+    },
+    {
+      "id": "H4",
+      "name": "BKC–Surat Express",
+      "railType": "bullet",
+      "stops": [
+        { "station": "M", "arr": null, "dep": "07:45" },
+        { "station": "B", "arr": "08:08", "dep": "08:10" },
+        { "station": "S", "arr": "09:20", "dep": null }
+      ],
+      "segmentFares": [280, 500]
+    },
+    {
+      "id": "H5",
+      "name": "Western Bullet",
+      "railType": "bullet",
+      "stops": [
+        { "station": "M", "arr": null, "dep": "09:40" },
+        { "station": "S", "arr": "11:15", "dep": "11:18" },
+        { "station": "V", "arr": "11:55", "dep": "11:58" },
+        { "station": "A", "arr": "12:40", "dep": null }
+      ],
+      "segmentFares": [720, 320, 360]
+    },
+    {
+      "id": "H6",
+      "name": "BKC–Vadodara Bullet",
+      "railType": "bullet",
+      "stops": [
+        { "station": "M", "arr": null, "dep": "08:00" },
+        { "station": "V", "arr": "10:20", "dep": "10:23" },
+        { "station": "A", "arr": "11:10", "dep": null }
+      ],
+      "segmentFares": [980, 340]
+    },
+    {
+      "id": "R3",
+      "name": "Vadodara Intercity",
+      "railType": "regular",
+      "stops": [
+        { "station": "S", "arr": null, "dep": "10:35" },
+        { "station": "V", "arr": "11:30", "dep": "11:33" },
+        { "station": "A", "arr": "12:50", "dep": null }
+      ],
+      "segmentFares": [180, 160]
+    },
+    {
+      "id": "H7",
+      "name": "Sabarmati–BKC Bullet",
+      "railType": "bullet",
+      "stops": [
+        { "station": "A", "arr": null, "dep": "14:00" },
+        { "station": "V", "arr": "14:35", "dep": "14:38" },
+        { "station": "S", "arr": "15:15", "dep": "15:18" },
+        { "station": "B", "arr": "16:28", "dep": "16:30" },
+        { "station": "M", "arr": "16:55", "dep": null }
+      ],
+      "segmentFares": [360, 320, 500, 280]
+    },
+    {
+      "id": "H8",
+      "name": "Ahmedabad–Surat Return",
+      "railType": "bullet",
+      "stops": [
+        { "station": "A", "arr": null, "dep": "15:10" },
+        { "station": "V", "arr": "15:48", "dep": "15:50" },
+        { "station": "S", "arr": "16:30", "dep": null }
+      ],
+      "segmentFares": [340, 310]
+    },
+    {
+      "id": "H9",
+      "name": "Surat–BKC Return",
+      "railType": "bullet",
+      "stops": [
+        { "station": "S", "arr": null, "dep": "16:50" },
+        { "station": "B", "arr": "18:00", "dep": "18:02" },
+        { "station": "M", "arr": "18:25", "dep": null }
+      ],
+      "segmentFares": [490, 270]
     }
   ],
   "defaultService": "H1",
@@ -427,9 +519,9 @@
     }
   },
   "startingThroughSeatsByDate": {
-    "2027-01-28": { "H1": 0, "H2": 4, "H3": 2, "R1": 6, "R2": 8 },
-    "2027-01-29": { "H1": 8, "H2": 5, "H3": 3, "R1": 4, "R2": 12 },
-    "2027-01-30": { "H1": 14, "H2": 9, "H3": 8, "R1": 6, "R2": 15 }
+    "2027-01-28": { "H1": 0, "H2": 4, "H3": 2, "R1": 6, "R2": 8, "H4": 7, "H5": 9, "H6": 6, "R3": 10, "H7": 12, "H8": 8, "H9": 10 },
+    "2027-01-29": { "H1": 8, "H2": 5, "H3": 3, "R1": 4, "R2": 12, "H4": 10, "H5": 11, "H6": 9, "R3": 10, "H7": 14, "H8": 9, "H9": 11 },
+    "2027-01-30": { "H1": 14, "H2": 9, "H3": 8, "R1": 6, "R2": 15, "H4": 12, "H5": 14, "H6": 11, "R3": 12, "H7": 16, "H8": 12, "H9": 14 }
   },
   "firstMile": {
     "from": "Sample home, Boisar",

@@ -141,8 +141,11 @@ setTimeout(() => {
     check('guide parses 28 jan + budget + stepFree', g28.parsedFields && g28.parsedFields.date === '2027-01-28' && g28.parsedFields.budget === 1000 && g28.parsedFields.stepFree === true);
     check('guide suggests 29 Jan followup on 28 Jan', g28.followup && g28.followup.includes('29 Jan'), g28.followup);
 
-    const gUnknown = JSON.parse((await req('/api/guide', 'POST', { query: 'mumbai to ahmedabad' })).body);
-    check('guide asks clarification for unknown place', gUnknown.spoken && gUnknown.spoken.includes('Mumbai') && !!gUnknown.followup);
+    const gMumbai = JSON.parse((await req('/api/guide', 'POST', { query: 'mumbai to ahmedabad' })).body);
+    check('guide parses mumbai to ahmedabad (M -> A)', gMumbai.parsedFields && gMumbai.parsedFields.from === 'M' && gMumbai.parsedFields.to === 'A');
+
+    const gUnknown = JSON.parse((await req('/api/guide', 'POST', { query: 'pune to ahmedabad' })).body);
+    check('guide asks clarification for unknown place', gUnknown.spoken && gUnknown.spoken.includes('Pune') && !!gUnknown.followup);
 
     // 7. Demo reset
     const resetRes = JSON.parse((await req('/api/demo/reset', 'POST', {})).body);

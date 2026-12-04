@@ -4,8 +4,10 @@ import { api } from '../services/api';
 import RouteMap from '../components/RouteMap';
 
 const CITY_NAMES: Record<string, string> = {
+  M: 'Mumbai BKC',
   B: 'Boisar',
   S: 'Surat',
+  V: 'Vadodara',
   A: 'Ahmedabad',
 };
 
@@ -90,6 +92,12 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
     initialQs.get('budgetScope') === 'door' ? 'door' : 'rail'
   );
   const stepFree = initialQs.get('stepFree') === 'true';
+  const [filtersOpen, setFiltersOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 720 : true
+  );
+
+  const modeLabel =
+    mode === 'bullet' ? 'Bullet only' : mode === 'regular' ? 'Regular only' : 'Both';
 
   const [journeys, setJourneys] = useState<any[]>([]);
   const [excluded, setExcluded] = useState<Array<{ journeyId?: string; id?: string; reason: string; detail?: string }>>([]);
@@ -268,85 +276,90 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
         </button>
       </div>
 
-      {/* Controls Bar: Sort, Budget, Feeders */}
+          {/* Controls Bar: Sort always visible; secondary filters collapsible on mobile */}
       <div className="card" style={{ marginTop: 14 }}>
-        <div className="card-body" style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, alignItems: 'end' }}>
-            <div>
-              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
-                Sort by
-              </div>
-              <div className="sort-bar" role="group" aria-label="Sort journeys">
-                {(
-                  [
-                    { id: 'cheapest', label: t('results.cheapest') },
-                    { id: 'fastest', label: t('results.earliest') },
-                    { id: 'effort', label: t('results.effort') },
-                  ] as const
-                ).map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className="sort-btn"
-                    aria-pressed={sort === s.id}
-                    onClick={() => setSort(s.id)}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
+        <div className="card-body" style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
+              Sort by
             </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="res-date">Date</label>
-                <select id="res-date" value={date} onChange={(e) => setDate(e.target.value)}>
-                  <option value="2027-01-28">28 Jan 2027</option>
-                  <option value="2027-01-29">29 Jan 2027</option>
-                  <option value="2027-01-30">30 Jan 2027</option>
-                </select>
-              </div>
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="res-mode">Train type</label>
-                <select id="res-mode" value={mode} onChange={(e) => setMode(e.target.value)}>
-                  <option value="bullet">Bullet only</option>
-                  <option value="regular">Regular only</option>
-                  <option value="both">Both</option>
-                </select>
-              </div>
+            <div className="sort-bar" role="group" aria-label="Sort journeys">
+              {(
+                [
+                  { id: 'cheapest', label: t('results.cheapest') },
+                  { id: 'fastest', label: t('results.earliest') },
+                  { id: 'effort', label: t('results.effort') },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className="sort-btn"
+                  aria-pressed={sort === s.id}
+                  onClick={() => setSort(s.id)}
+                >
+                  {s.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Budget & First/Last Mile Controls */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, paddingTop: 10, borderTop: '1px solid var(--border-soft)' }}>
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label htmlFor="res-budget">Budget (₹)</label>
-              <input
-                id="res-budget"
-                type="number"
-                min="0"
-                step="10"
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-                placeholder="No limit"
-              />
-            </div>
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label htmlFor="res-budget-mode">Budget rule</label>
-              <select
-                id="res-budget-mode"
-                value={budgetMode}
-                onChange={(e) => setBudgetMode(e.target.value as 'soft' | 'strict')}
-              >
-                <option value="soft">Soft target</option>
-                <option value="strict">Strict cap</option>
-              </select>
-            </div>
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label htmlFor="res-budget-scope">Budget scope</label>
-              <select
-                id="res-budget-scope"
-                value={budgetScope}
+          <details open={typeof window !== 'undefined' ? window.innerWidth > 720 : true} className="results-filters-fold">
+            <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--teal-dark)', padding: '6px 0' }}>
+              Filters &amp; feeders · {date} · {mode === 'bullet' ? 'Bullet' : mode === 'regular' ? 'Regular' : 'Both'}
+            </summary>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 10, borderTop: '1px solid var(--border-soft)' }}>
+              <div className="results-filter-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="res-date">Date</label>
+                  <input
+                    id="res-date"
+                    type="date"
+                    min="2027-01-28"
+                    max="2027-03-29"
+                    value={date}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v >= '2027-01-28' && v <= '2027-03-29') setDate(v);
+                    }}
+                  />
+                </div>
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="res-mode">Train type</label>
+                  <select id="res-mode" value={mode} onChange={(e) => setMode(e.target.value)}>
+                    <option value="bullet">Bullet only</option>
+                    <option value="regular">Regular only</option>
+                    <option value="both">Both</option>
+                  </select>
+                </div>
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="res-budget">Budget (₹)</label>
+                  <input
+                    id="res-budget"
+                    type="number"
+                    min="0"
+                    step="10"
+                    value={budget}
+                    onChange={(e) => setBudget(e.target.value)}
+                    placeholder="No limit"
+                  />
+                </div>
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="res-budget-mode">Budget rule</label>
+                  <select
+                    id="res-budget-mode"
+                    value={budgetMode}
+                    onChange={(e) => setBudgetMode(e.target.value as 'soft' | 'strict')}
+                  >
+                    <option value="soft">Soft target</option>
+                    <option value="strict">Strict cap</option>
+                  </select>
+                </div>
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="res-budget-scope">Budget scope</label>
+                  <select
+                    id="res-budget-scope"
+                    value={budgetScope}
                 onChange={(e) => setBudgetScope(e.target.value as 'rail' | 'door')}
               >
                 <option value="rail">Rail only</option>
@@ -369,7 +382,9 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                 <option value="none">None</option>
               </select>
             </div>
-          </div>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
 

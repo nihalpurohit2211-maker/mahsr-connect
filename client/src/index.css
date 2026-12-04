@@ -1863,6 +1863,70 @@ div:has(+ .seatgrid) > span:nth-child(3) {
   font-weight: 700;
 }
 
+/* ---------- Mobile Header, Drawer & Stacking ---------- */
+@media (max-width: 720px) {
+  .header {
+    padding: 6px 10px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .brand {
+    font-size: 14px;
+    gap: 6px;
+    min-width: 0;
+  }
+  .brand span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nav-link.utility {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+  .nav-link.utility span {
+    display: none;
+  }
+  .demo-toggle {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+  .lang-select {
+    padding: 6px 8px;
+    font-size: 12px;
+    max-width: 72px;
+  }
+  .demo-drawer {
+    position: fixed !important;
+    top: 62px !important;
+    right: 8px !important;
+    left: 8px !important;
+    width: auto !important;
+    max-width: calc(100vw - 16px) !important;
+    max-height: calc(100vh - 144px) !important;
+    overflow-y: auto !important;
+    z-index: 60 !important;
+  }
+  main {
+    padding-bottom: 92px !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .pair,
+  .grid-2,
+  .split-2,
+  .field-row {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .pair > *,
+  .grid-2 > *,
+  .split-2 > *,
+  .field-row > * {
+    min-width: 0;
+  }
+}
+
 /* ---------- Reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
   .date-train-glider,

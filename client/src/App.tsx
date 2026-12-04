@@ -13,6 +13,7 @@ import StationBoarding from './pages/StationBoarding';
 import Onboard from './pages/Onboard';
 import Arrival from './pages/Arrival';
 import Guide from './pages/Guide';
+import Login from './pages/Login';
 import DemoControls from './components/DemoControls';
 
 type Route = { path: string; component: React.ComponentType<any> };
@@ -36,6 +37,7 @@ const ROUTES: Route[] = [
   { path: '/onboard/:id', component: Onboard },
   { path: '/arrival/:id', component: Arrival },
   { path: '/guide', component: Guide },
+  { path: '/login', component: Login },
 ];
 
 function resolve(pathname: string) {
@@ -82,7 +84,7 @@ function pageSummary(pathname: string, tripId: string | null, platform: number, 
 }
 
 export default function App() {
-  const { ready, activeTripId, demoState, speak, stopSpeaking, speaking, ttsSupported, lang, setLang, t } = useApp();
+  const { ready, activeTripId, demoState, speak, stopSpeaking, speaking, ttsSupported, lang, setLang, t, user } = useApp();
   const [pathname, setPathname] = useState(window.location.pathname);
   const mainRef = useRef<HTMLElement>(null);
   const isFirstRender = useRef(true);
@@ -180,6 +182,7 @@ export default function App() {
         </a>
 
         <span
+          className="sample-pill hide-on-phone"
           style={{
             fontSize: 12,
             fontWeight: 600,
@@ -254,7 +257,48 @@ export default function App() {
           <DemoControls tripId={tripId || undefined} navigate={navigate} />
         </nav>
 
-        <div className="header-right" style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+        <div className="header-right" style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <button
+            type="button"
+            className="nav-link utility user-chip-btn"
+            onClick={() => navigate('/login')}
+            aria-label={user ? `Account: ${user.name}` : 'Sign in with Google Demo'}
+            title={user ? `${user.name} (${user.email})` : 'Sign in with Google (Demo)'}
+            style={{
+              padding: '4px 10px',
+              borderRadius: 999,
+              border: '1px solid var(--border)',
+              background: user ? 'var(--teal-soft)' : '#fff',
+              color: user ? 'var(--teal-dark)' : 'var(--navy)',
+              fontSize: 12.5,
+              fontWeight: 700,
+              gap: 6,
+            }}
+          >
+            {user ? (
+              <>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 22,
+                    height: 22,
+                    borderRadius: '50%',
+                    background: 'var(--teal)',
+                    color: '#fff',
+                    display: 'inline-grid',
+                    placeItems: 'center',
+                    fontSize: 11,
+                    fontWeight: 800,
+                  }}
+                >
+                  {user.initials}
+                </span>
+                <span className="hide-on-phone">{user.name.split(' ')[0]}</span>
+              </>
+            ) : (
+              <span>Sign in</span>
+            )}
+          </button>
           <select
             className="lang-select"
             aria-label="Language"

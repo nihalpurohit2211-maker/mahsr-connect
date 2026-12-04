@@ -76,6 +76,28 @@ export const DEMO_SEQUENCE: DemoStepSpec[] = [
 const DEMO_STATE_KEY = 'mahsr_demo_state';
 const SESSION_ID_KEY = 'mahsr_session_id';
 const LANG_KEY = 'mahsr_lang';
+const USER_KEY = 'mahsr_demo_user';
+
+export interface DemoUser {
+  name: string;
+  email: string;
+  initials: string;
+  provider: 'google-demo';
+}
+
+function loadDemoUser(): DemoUser | null {
+  try {
+    const raw = sessionStorage.getItem(USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.name === 'string' && typeof parsed.email === 'string') {
+      return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
 
 function loadLang(): Lang {
   try {
@@ -165,6 +187,9 @@ export interface AppCtx {
   lang: Lang;
   setLang: (l: Lang) => void;
   t: (key: string, vars?: Record<string, string | number>) => string;
+  user: DemoUser | null;
+  signInDemoGoogle: (profile?: { name: string; email: string }) => DemoUser;
+  signOut: () => void;
 }
 
 const Ctx = createContext<AppCtx | null>(null);
@@ -183,6 +208,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   });
   const [trip, setTrip] = useState<TripSnapshot | null>(null);
   const [tripEvents, setTripEvents] = useState<TripEvent[]>([]);
+  const [user, setUser] = useState<DemoUser | null>(() => loadDemoUser());
+
+  const signInDemoGoogle = useCallback((profile?: { name: string; email: string }): DemoUser => {
+    const name = (profile?.name || 'Aarav Mehta').trim();
+    const email = (profile?.email || 'aarav.mehta@gmail.com').trim();
+    const parts = name.split(/\s+/).filter(Boolean);
+    const initials = ((parts[0]?.[0] || 'A') + (parts[1]?.[0] || '')).toUpperCase();
+    const next: DemoUser = { name, email, initials, provider: 'google-demo' };
+    setUser(next);
+    try {
+      sessionStorage.setItem(USER_KEY, JSON.stringify(next));
+      sessionStorage.setItem('mahsr_passenger_name', name);
+    } catch {
+      // ignore
+    }
+    return next;
+  }, []);
+
+  const signOut = useCallback(() => {
+    setUser(null);
+    try {
+      sessionStorage.removeItem(USER_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
   const [demoState, setDemoState] = useState<DemoState>(() => loadDemoState('07:35', 1));
 
   // Language state
@@ -562,6 +613,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         lang,
         setLang,
         t,
+        user,
+        signInDemoGoogle,
+        signOut,
       }}
     >
       {children}

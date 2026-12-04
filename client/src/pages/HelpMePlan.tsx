@@ -2,13 +2,16 @@ import { useState } from 'react';
 import { api } from '../services/api';
 
 const STATION_NAMES: Record<string, string> = {
+  M: 'Mumbai BKC',
   B: 'Boisar',
   S: 'Surat',
+  V: 'Vadodara',
   A: 'Ahmedabad',
 };
 
 const QUICK_PROMPTS = [
   'Boisar to Ahmedabad on 29 Jan',
+  'Mumbai BKC to Vadodara on 14 Feb',
   '28 Jan bullet under ₹1000',
   'Step-free Boisar to Ahmedabad',
   'Cheapest Boisar to Ahmedabad',
