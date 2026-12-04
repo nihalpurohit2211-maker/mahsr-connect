@@ -1,7 +1,7 @@
 # MAHSR Connect — morning handover
 
 Updated: 2026-12-04 (IST).
-Repo: `mahsr-build-kit` (nested project dir), branch `main`, committed `4884383` (ahead of origin/main by 4; push not attempted — no authorization given). Working tree clean except pre-existing untracked `templates/`.
+Repo: `mahsr-build-kit` (nested project dir), branch `main`, committed `765ce3b` (ahead of origin/main by 5; push not attempted — no authorization given). Working tree clean except pre-existing untracked `templates/`.
 Remote: origin https://github.com/nihalpurohit2211-maker/mahsr-connect.git (push not yet attempted).
 Local launch: `npm start` → http://localhost:3000 (Express serves `dist/`; `/api` takes precedence).
 Dev: `npm run dev` (Vite :5173 proxies /api to Express :3000).
