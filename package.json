@@ -1,0 +1,33 @@
+{
+  "name": "mahsr-connect",
+  "version": "1.0.0",
+  "description": "MAHSR Connect - local passenger journey app (no keys, no paid services)",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "dev": "concurrently \"node server.js\" \"vite --config client/vite.config.mjs\"",
+    "build": "vite build --config client/vite.config.mjs",
+    "start": "npm run build && node server.js",
+    "reset": "powershell -Command \"Remove-Item -Force data/mahsr.sqlite -ErrorAction SilentlyContinue; Remove-Item -Force data/mahsr.sqlite-wal -ErrorAction SilentlyContinue; Remove-Item -Force data/mahsr.sqlite-shm -ErrorAction SilentlyContinue; Write-Host 'demo world reset'\"",
+    "test": "node tests/run.js",
+    "qr:test": "node tests/qr.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "sql.js": "^1.10.0",
+    "express": "^4.21.2",
+    "qrcode": "^1.5.3"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.13.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "~5.7.3",
+    "vite": "^6.1.0"
+  }
+}

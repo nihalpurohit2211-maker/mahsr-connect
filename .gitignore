@@ -1,0 +1,11 @@
+node_modules/
+dist/
+data/mahsr.sqlite
+data/mahsr.sqlite-wal
+data/mahsr.sqlite-shm
+server.pid
+*.log
+.env
+.DS_Store
+coverage/
+.turbo/
