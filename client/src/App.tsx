@@ -260,11 +260,14 @@ export default function App() {
         <div className="header-right" style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <button
             type="button"
-            className="nav-link utility user-chip-btn"
+            className="user-chip-btn"
             onClick={() => navigate('/login')}
             aria-label={user ? `Account: ${user.name}` : 'Sign in with Google Demo'}
             title={user ? `${user.name} (${user.email})` : 'Sign in with Google (Demo)'}
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              minHeight: 44,
               padding: '4px 10px',
               borderRadius: 999,
               border: '1px solid var(--border)',
@@ -273,6 +276,7 @@ export default function App() {
               fontSize: 12.5,
               fontWeight: 700,
               gap: 6,
+              whiteSpace: 'nowrap',
             }}
           >
             {user ? (

@@ -1916,13 +1916,15 @@ div:has(+ .seatgrid) > span:nth-child(3) {
   .pair,
   .grid-2,
   .split-2,
-  .field-row {
+  .field-row,
+  .results-filter-grid {
     grid-template-columns: minmax(0, 1fr) !important;
   }
   .pair > *,
   .grid-2 > *,
   .split-2 > *,
-  .field-row > * {
+  .field-row > *,
+  .results-filter-grid > * {
     min-width: 0;
   }
 }
