@@ -1529,6 +1529,141 @@ div:has(+ .seatgrid) > span:nth-child(3) {
   cursor: not-allowed;
 }
 
+.date-track-rail-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+  padding: 0 2px;
+}
+
+.date-rail-slider-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+}
+
+.date-range-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: pan-y;
+}
+
+.date-range-slider:active {
+  cursor: grabbing;
+}
+
+.date-range-slider:focus {
+  outline: none;
+}
+
+.date-range-slider::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--teal) 0%,
+    var(--teal) var(--slider-pct, 0%),
+    rgba(19, 39, 68, 0.14) var(--slider-pct, 0%),
+    rgba(19, 39, 68, 0.14) 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(19, 39, 68, 0.12);
+}
+
+.date-range-slider::-moz-range-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--teal) 0%,
+    var(--teal) var(--slider-pct, 0%),
+    rgba(19, 39, 68, 0.14) var(--slider-pct, 0%),
+    rgba(19, 39, 68, 0.14) 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(19, 39, 68, 0.12);
+}
+
+.date-range-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 44px;
+  height: 44px;
+  margin-top: -19px;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+}
+
+.date-range-slider::-moz-range-thumb {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+}
+
+.date-rail-thumb-badge {
+  position: absolute;
+  top: 50%;
+  left: var(--slider-pct, 0%);
+  transform: translate(calc(var(--slider-pct, 0%) * -1), -50%);
+  z-index: 1;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 24px;
+  background: #fff;
+  border: 1.5px solid var(--teal);
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(0, 102, 95, 0.22);
+  transition: box-shadow 160ms ease, border-color 160ms ease;
+}
+
+.date-range-slider:hover + .date-rail-thumb-badge {
+  box-shadow: 0 3px 10px rgba(0, 102, 95, 0.3);
+}
+
+.date-range-slider:focus-visible + .date-rail-thumb-badge {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+  box-shadow: 0 3px 12px rgba(0, 102, 95, 0.34);
+}
+
+.date-rail-scale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.2;
+  min-width: 0;
+}
+
+.date-rail-active-readout {
+  color: var(--teal-dark);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .date-track-scroll {
   width: 100%;
   max-width: 100%;
@@ -1730,7 +1865,8 @@ div:has(+ .seatgrid) > span:nth-child(3) {
 
 /* ---------- Reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
-  .date-train-glider {
+  .date-train-glider,
+  .date-rail-thumb-badge {
     transition: none;
   }
   *, *::before, *::after {

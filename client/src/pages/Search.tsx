@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 
@@ -258,6 +258,11 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
     0,
     OPERATING_DATES.findIndex((d) => d.value === date)
   );
+  const activeDateObj = OPERATING_DATES[activeDateIndex] ?? OPERATING_DATES[0];
+  const sliderPercent =
+    OPERATING_DATES.length > 1
+      ? (activeDateIndex / (OPERATING_DATES.length - 1)) * 100
+      : 0;
 
   return (
     <section className="search-cover" aria-label="Find a train">
@@ -531,6 +536,46 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                     >
                       ›
                     </button>
+                  </div>
+                </div>
+                <div className="date-track-rail-bar">
+                  <div
+                    className="date-rail-slider-wrap"
+                    style={{ '--slider-pct': `${sliderPercent}%` } as CSSProperties}
+                  >
+                    <input
+                      type="range"
+                      min={0}
+                      max={OPERATING_DATES.length - 1}
+                      step={1}
+                      value={activeDateIndex}
+                      aria-label="Slide bullet train to pick travel date"
+                      aria-valuetext={`${activeDateObj.dayName}, ${activeDateObj.dayMonth}`}
+                      className="date-range-slider"
+                      onChange={(e) => {
+                        const idx = Number(e.target.value);
+                        const target = OPERATING_DATES[idx];
+                        if (target) setDate(target.value);
+                      }}
+                    />
+                    <div className="date-rail-thumb-badge" aria-hidden="true">
+                      <svg viewBox="0 0 36 14" width="30" height="12" className="date-train-svg">
+                        <path
+                          d="M2 11.5h25.5c4.2 0 6.8-2.1 6.8-4.2 0-1.9-2.8-4.3-7.6-4.8H6.5C3.6 2.5 2 4.3 2 6.8v4.7z"
+                          fill="var(--teal)"
+                        />
+                        <path d="M5 5h17v2.4H5z" fill="#e2f2ed" opacity="0.95" />
+                        <path d="M23.5 5h4.2c1.6 0 3.2.9 3.6 2.4h-7.8V5z" fill="#132744" />
+                        <path d="M3 10h28.5" stroke="#F7B53B" strokeWidth="1.4" strokeLinecap="round" />
+                      </svg>
+                    </div>
+                  </div>
+                  <div className="date-rail-scale" aria-hidden="true">
+                    <span>28 Jan</span>
+                    <span className="date-rail-active-readout">
+                      {activeDateObj.dayName}, {activeDateObj.dayMonth}
+                    </span>
+                    <span>29 Mar</span>
                   </div>
                 </div>
                 <div className="date-track-scroll">
