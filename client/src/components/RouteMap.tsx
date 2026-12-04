@@ -84,11 +84,17 @@ export default function RouteMap({
   const effectiveDep = legs?.[0]?.dep || dep;
   const effectiveArr = legs?.[legs.length - 1]?.arr || arr;
   const effectiveService =
-    serviceName || (legs && legs.length > 0 ? legs.map((l) => l.serviceId).join(' + ') : 'H1');
+    serviceName ||
+    (legs && legs.length > 0
+      ? Array.from(new Set(legs.map((l) => l.serviceId))).join(' + ')
+      : 'H1');
+  const hasTransfer = Boolean(legs && new Set(legs.map((l) => l.serviceId)).size > 1);
   const computedTransfer =
     transferLabel ||
     (legs && legs.length > 1
-      ? `Change at Surat (${legs[0].arr} → ${legs[1].dep})`
+      ? hasTransfer
+        ? `Change at Surat (${legs[0].arr} → ${legs[1].dep})`
+        : `Stay on board at Surat (${legs[0].arr} → ${legs[1].dep})`
       : 'Stay on board at Surat');
 
   const clockProgress = useMemo(() => {

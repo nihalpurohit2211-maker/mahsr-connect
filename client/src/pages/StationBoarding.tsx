@@ -94,6 +94,8 @@ export default function StationBoarding({
     speaking,
     ttsSupported,
     lastSpoken,
+    lang,
+    t,
   } = useApp();
 
   const [busy, setBusy] = useState(true);
@@ -218,15 +220,21 @@ export default function StationBoarding({
         <div className="section">
           <div>
             <div className="eyebrow">
-              Boisar station · {leg?.serviceId || 'H1'} · Boarding closes {boardingCloses}
+              {lang === 'en'
+                ? `Boisar station · ${leg?.serviceId || 'H1'} · Boarding closes ${boardingCloses}`
+                : `${t('station.title', { platform })} · ${leg?.serviceId || 'H1'} · ${boardingCloses}`}
             </div>
             <h1 style={{ marginBottom: 4 }}>
-              Platform {platform} · Zone {zone}
+              {lang === 'en'
+                ? `Platform ${platform} · Zone ${zone}`
+                : `${t('trip.platformZone', { platform, zone })} (${platform} · ${zone})`}
             </h1>
             <p className="route tabular">
               Coach {bookedCoach} · Seat {bookedSeat} ·{' '}
               {accessible
-                ? `${walkMinutes} min walk · ${marginMinutes} min spare`
+                ? lang === 'en'
+                  ? `${walkMinutes} min walk · ${marginMinutes} min spare`
+                  : `${t('trip.walkSpare', { walk: walkMinutes, spare: marginMinutes })} (${walkMinutes} / ${marginMinutes} min)`
                 : 'Assistance required'}
             </p>
           </div>
@@ -236,7 +244,7 @@ export default function StationBoarding({
               className={speaking ? 'btn' : 'btn-ghost'}
               onClick={() => (speaking ? stopSpeaking() : speak(spokenText))}
             >
-              {speaking ? 'Stop reading' : 'Speak directions'}
+              {speaking ? t('trip.stopReading') : t('trip.speak')}
             </button>
             <button
               type="button"
@@ -273,9 +281,16 @@ export default function StationBoarding({
             <div className="status warn" role="status" style={{ marginTop: 0, marginBottom: 16 }}>
               <strong>Platform updated:</strong>{' '}
               <span style={{ textDecoration: 'line-through', opacity: 0.75 }}>
-                Platform {previousPlatform} (superseded)
+                {lang === 'en'
+                  ? `Platform ${previousPlatform} (superseded)`
+                  : `${t('trip.superseded', { prev: previousPlatform })} (${previousPlatform})`}
               </span>{' '}
-              → <strong>Platform {platform} · Zone {zone}</strong>. Gate, map, coach strip, and
+              →{' '}
+              <strong>
+                {lang === 'en'
+                  ? `Platform ${platform} · Zone ${zone}`
+                  : `${t('trip.platformZone', { platform, zone })} (${platform} · ${zone})`}
+              </strong>. Gate, map, coach strip, and
               voice directions have all updated.
             </div>
           )}
@@ -622,7 +637,7 @@ export default function StationBoarding({
                 onClick={onBoard}
                 style={{ width: '100%' }}
               >
-                {boardingBusy ? 'Boarding…' : "I'm on board → Journey Mode"}
+                {boardingBusy ? 'Boarding…' : t('station.imOnBoard')}
               </button>
             </div>
           </div>

@@ -62,7 +62,7 @@ function railChip(t: string) {
 }
 
 export default function Results({ navigate }: { navigate: (to: string) => void }) {
-  const { scenario } = useApp();
+  const { scenario, t } = useApp();
   const initialQs = useMemo(() => new URLSearchParams(window.location.search), []);
 
   const from = initialQs.get('from') || 'B';
@@ -279,9 +279,9 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
               <div className="sort-bar" role="group" aria-label="Sort journeys">
                 {(
                   [
-                    { id: 'cheapest', label: 'Cheapest' },
-                    { id: 'fastest', label: 'Earliest home' },
-                    { id: 'effort', label: 'Least effort' },
+                    { id: 'cheapest', label: t('results.cheapest') },
+                    { id: 'fastest', label: t('results.earliest') },
+                    { id: 'effort', label: t('results.effort') },
                   ] as const
                 ).map((s) => (
                   <button
@@ -391,7 +391,7 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 style={{ margin: 0 }}>
-                {journeys.length} option{journeys.length !== 1 ? 's' : ''}
+                {t('results.title')} · {journeys.length} option{journeys.length !== 1 ? 's' : ''}
               </h2>
               <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
                 Click an option to inspect map
@@ -457,8 +457,8 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                             {fmtFare(j.railFare)}
                           </div>
                           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                            Rail payable
-                            {hasExternal ? ` · ${fmtFare(j.doorTotal)} door total (est.)` : ''}
+                            {t('results.railPayable')}
+                            {hasExternal ? ` · ${fmtFare(j.doorTotal)} ${t('results.doorTotal')}` : ''}
                           </div>
                         </div>
                       </div>
@@ -518,7 +518,7 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                         style={{ padding: '8px 16px', fontSize: 14 }}
                         onClick={() => handleContinue(j)}
                       >
-                        Continue to seats →
+                        {t('results.continueSeats')} →
                       </button>
                     </div>
                   </div>

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { LANG_LABELS, translate, type Lang } from '../i18n/translations';
 import { api } from '../services/api';
 import type {
   DemoEventRequest,
@@ -74,6 +75,19 @@ export const DEMO_SEQUENCE: DemoStepSpec[] = [
 
 const DEMO_STATE_KEY = 'mahsr_demo_state';
 const SESSION_ID_KEY = 'mahsr_session_id';
+const LANG_KEY = 'mahsr_lang';
+
+function loadLang(): Lang {
+  try {
+    const saved = sessionStorage.getItem(LANG_KEY);
+    if (saved === 'en' || saved === 'hi' || saved === 'mr' || saved === 'gu') {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'en';
+}
 
 function getOrCreateSessionId(): string {
   try {
@@ -148,6 +162,9 @@ export interface AppCtx {
   speaking: boolean;
   ttsSupported: boolean;
   lastSpoken: string;
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  t: (key: string, vars?: Record<string, string | number>) => string;
 }
 
 const Ctx = createContext<AppCtx | null>(null);
@@ -167,6 +184,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [trip, setTrip] = useState<TripSnapshot | null>(null);
   const [tripEvents, setTripEvents] = useState<TripEvent[]>([]);
   const [demoState, setDemoState] = useState<DemoState>(() => loadDemoState('07:35', 1));
+
+  // Language state
+  const [lang, setLangState] = useState<Lang>(() => loadLang());
+  const setLang = useCallback((l: Lang) => {
+    setLangState(l);
+    try {
+      sessionStorage.setItem(LANG_KEY, l);
+    } catch {
+      // ignore
+    }
+  }, []);
+  const t = useCallback(
+    (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars),
+    [lang]
+  );
 
   // TTS state
   const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
@@ -456,6 +488,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(text);
+        u.lang = LANG_LABELS[lang].speechLang;
         u.rate = 0.96;
         u.onstart = () => setSpeaking(true);
         u.onend = () => setSpeaking(false);
@@ -467,7 +500,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSpeaking(false);
       }
     },
-    [ttsSupported]
+    [lang, ttsSupported]
   );
 
   useEffect(() => {
@@ -526,6 +559,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         speaking,
         ttsSupported,
         lastSpoken,
+        lang,
+        setLang,
+        t,
       }}
     >
       {children}

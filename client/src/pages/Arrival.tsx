@@ -33,6 +33,8 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
     speaking,
     ttsSupported,
     lastSpoken,
+    lang,
+    t,
   } = useApp();
 
   const [busy, setBusy] = useState(true);
@@ -135,15 +137,16 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
         <div className="section">
           <div>
             <div className="eyebrow">
-              Arrived · {destinationName} · {actualArr}
+              {t('arrival.title', { exit: exitLabel, bay: pickupBay })} · {destinationName} · {actualArr}
               {delayMinutes > 0 ? ` (+${delayMinutes} min)` : ''}
             </div>
             <h1 style={{ marginBottom: 4 }}>
               {exitLabel} · {pickupBay}
             </h1>
             <p className="route">
-              {exitWalk}-minute exit walk to pickup bay · Final destination:{' '}
-              {lastMile?.to || 'Sample home, Ahmedabad'}
+              {lang === 'en'
+                ? `${exitWalk}-minute exit walk to pickup bay · Final destination: ${lastMile?.to || 'Sample home, Ahmedabad'}`
+                : `${t('arrival.exitWalk', { min: exitWalk })} (${exitWalk} min) · ${lastMile?.to || 'Sample home, Ahmedabad'}`}
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -152,7 +155,7 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
               className={speaking ? 'btn' : 'btn-ghost'}
               onClick={() => (speaking ? stopSpeaking() : speak(spokenText))}
             >
-              {speaking ? 'Stop reading' : 'Speak arrival'}
+              {speaking ? t('trip.stopReading') : t('trip.speak')}
             </button>
             <button
               type="button"
@@ -206,7 +209,7 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
             {/* Cab handoff */}
             <div className="breakdown" style={{ marginBottom: 0 }}>
               <div className="eyebrow">Cab handoff (external)</div>
-              <h2 style={{ marginBottom: 6 }}>Open Rapido</h2>
+              <h2 style={{ marginBottom: 6 }}>{t('arrival.openRapido')}</h2>
               <p style={{ marginBottom: 12 }}>
                 Estimated fare <strong className="tabular">~₹{cabFare}</strong> ·{' '}
                 {cabPickupMin} min pickup + {cabDriveMin} min drive. External fare is not added to
@@ -234,7 +237,7 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
                   <div style={{ fontWeight: 700 }}>{pickupPoint}</div>
                 </div>
                 <button type="button" className="btn-outline" onClick={copyPickup}>
-                  {copied ? 'Copied' : 'Copy pickup'}
+                  {copied ? 'Copied' : t('arrival.copyPickup')}
                 </button>
               </div>
 
@@ -245,7 +248,7 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
                 className="btn-outline"
                 style={{ width: '100%' }}
               >
-                Open Rapido (external link) ↗
+                {t('arrival.openRapido')} ↗
               </a>
               <p style={{ fontSize: 12.5, marginTop: 8 }}>
                 External link only — no cab availability or ride confirmation is claimed.
@@ -270,7 +273,7 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
             }}
           >
             <button type="button" className="btn" onClick={finishTrip}>
-              I'm home
+              {t('arrival.imHome')}
             </button>
             <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
               All operations simulated. No real messages or bookings are sent.

@@ -32,7 +32,7 @@ const LAST_MILE_OPTIONS = [
 ];
 
 export default function Search({ navigate }: { navigate: (to: string) => void }) {
-  const { scenario } = useApp();
+  const { scenario, t } = useApp();
   const [stations, setStations] = useState<StationOption[]>(DEFAULT_STATIONS);
 
   const [from, setFrom] = useState('B');
@@ -284,17 +284,17 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
         />
 
         <div className="search-panel">
-          <div className="eyebrow">Mumbai – Ahmedabad corridor</div>
-          <h1 style={{ fontSize: 'clamp(24px, 2.8vw, 32px)', marginBottom: 4 }}>Find your train</h1>
+          <div className="eyebrow">{t('search.eyebrow')}</div>
+          <h1 style={{ fontSize: 'clamp(24px, 2.8vw, 32px)', marginBottom: 4 }}>{t('search.title')}</h1>
           <p style={{ fontSize: 14, marginBottom: 16 }}>
-            Compare door-to-door options, pick your seat, and track your platform.
+            {t('search.subtitle')}
           </p>
 
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {/* Route */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 8, alignItems: 'end' }}>
               <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="search-from">From</label>
+                <label htmlFor="search-from">{t('search.from')}</label>
                 <select id="search-from" value={from} onChange={(e) => setFrom(e.target.value)}>
                   {stations.map((s) => (
                     <option key={s.code} value={s.code} disabled={s.code === to}>
@@ -314,7 +314,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                 ⇄
               </button>
               <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="search-to">To</label>
+                <label htmlFor="search-to">{t('search.to')}</label>
                 <select id="search-to" value={to} onChange={(e) => setTo(e.target.value)}>
                   {stations.map((s) => (
                     <option key={s.code} value={s.code} disabled={s.code === from}>
@@ -328,7 +328,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
             {/* 3 Adjacent Dates */}
             <div>
               <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
-                Date
+                {t('search.date')}
               </div>
               <div className="seg-group" role="group" aria-label="Travel date">
                 {OPERATING_DATES.map((d) => (
@@ -348,14 +348,14 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
             {/* Segmented Rail Mode */}
             <div>
               <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
-                Train type
+                {t('search.trainType')}
               </div>
               <div className="seg-group" role="group" aria-label="Train type">
                 {(
                   [
-                    { value: 'bullet', label: 'Bullet only' },
-                    { value: 'regular', label: 'Regular only' },
-                    { value: 'both', label: 'Both' },
+                    { value: 'bullet', label: t('search.bulletOnly') },
+                    { value: 'regular', label: t('search.regularOnly') },
+                    { value: 'both', label: t('search.bothFallback') },
                   ] as const
                 ).map((m) => (
                   <button
@@ -369,12 +369,15 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                   </button>
                 ))}
               </div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>
+                {t('search.scopeNote')}
+              </div>
             </div>
 
             {/* Start from home & Add onward travel */}
             <div className="field-row">
               <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="search-first-mile">Start from home</label>
+                <label htmlFor="search-first-mile">{t('search.startFromHome')}</label>
                 <select
                   id="search-first-mile"
                   value={firstMile}
@@ -388,7 +391,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                 </select>
               </div>
               <div className="field" style={{ marginBottom: 0 }}>
-                <label htmlFor="search-last-mile">Add onward travel</label>
+                <label htmlFor="search-last-mile">{t('search.onwardTravel')}</label>
                 <select
                   id="search-last-mile"
                   value={lastMile}
@@ -476,7 +479,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
             )}
 
             <button type="submit" className="btn" disabled={busy} style={{ width: '100%' }}>
-              {busy ? 'Searching…' : 'Find journeys →'}
+              {busy ? 'Searching…' : `${t('search.findJourneys')} →`}
             </button>
           </form>
 
@@ -490,7 +493,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                 aria-expanded={planOpen}
                 style={{ fontSize: 13.5, padding: '8px 12px' }}
               >
-                {planOpen ? 'Hide assisted planning' : 'Describe your trip in words'}
+                {planOpen ? 'Hide assisted planning' : t('search.describeWords')}
               </button>
               <a
                 href="/plan"

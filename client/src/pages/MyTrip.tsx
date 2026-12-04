@@ -93,6 +93,8 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
     speaking,
     ttsSupported,
     lastSpoken,
+    lang,
+    t,
   } = useApp();
 
   const [busy, setBusy] = useState(true);
@@ -368,7 +370,10 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
             </div>
             <h1 style={{ marginBottom: 4 }}>
               {phase === 'home' && `Leave by ${leaveByTime}`}
-              {phase === 'station' && `Platform ${platform} · Zone ${zone}`}
+              {phase === 'station' &&
+                (lang === 'en'
+                  ? `Platform ${platform} · Zone ${zone}`
+                  : `${t('trip.platformZone', { platform, zone })} (${platform} · ${zone})`)}
               {phase === 'onboard' &&
                 `Next stop: ${
                   uniqueLegs.length === 1 &&
@@ -392,7 +397,7 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
               className={speaking ? 'btn' : 'btn-ghost'}
               onClick={() => (speaking ? stopSpeaking() : speak(currentInstruction))}
             >
-              {speaking ? 'Stop reading' : 'Speak instruction'}
+              {speaking ? t('trip.stopReading') : t('trip.speak')}
             </button>
           </div>
         </div>
@@ -403,10 +408,17 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
             <div className="status warn" role="status" style={{ marginTop: 0, marginBottom: 16 }}>
               <strong>Platform changed:</strong>{' '}
               <span style={{ textDecoration: 'line-through', opacity: 0.75 }}>
-                Platform {previousPlatform} (superseded)
+                {lang === 'en'
+                  ? `Platform ${previousPlatform} (superseded)`
+                  : `${t('trip.superseded', { prev: previousPlatform })} (${previousPlatform})`}
               </span>{' '}
-              → <strong>Platform {platform} · Zone {zone}</strong>. Old directions are no longer
-              current.
+              →{' '}
+              <strong>
+                {lang === 'en'
+                  ? `Platform ${platform} · Zone ${zone}`
+                  : `${t('trip.platformZone', { platform, zone })} (${platform} · ${zone})`}
+              </strong>
+              . Old directions are no longer current.
             </div>
           )}
 
@@ -473,9 +485,15 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
                     </div>
                   ) : (
                     <>
-                      <h2 style={{ marginBottom: 6 }}>Take the lift to Gate {platform}</h2>
+                      <h2 style={{ marginBottom: 6 }}>
+                        {lang === 'en'
+                          ? `Take the lift to Gate ${platform}`
+                          : `${t('trip.takeLift', { gate: platform })} · ${platform}`}
+                      </h2>
                       <p className="tabular" style={{ fontWeight: 700, color: 'var(--teal-dark)' }}>
-                        {walkMins} min walk · {marginMins} min spare before {boardingCloses}
+                        {lang === 'en'
+                          ? `${walkMins} min walk · ${marginMins} min spare before ${boardingCloses}`
+                          : `${t('trip.walkSpare', { walk: walkMins, spare: marginMins })} (${walkMins} / ${marginMins} min · ${boardingCloses})`}
                       </p>
                     </>
                   )}
@@ -661,14 +679,14 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
               className="btn"
               onClick={() => navigate(`/station/${resolvedTripId}`)}
             >
-              Station map &amp; boarding
+              {t('trip.stationMapBtn')}
             </button>
             <button
               type="button"
               className="btn-outline"
               onClick={() => navigate(`/ticket/${resolvedTripId}`)}
             >
-              Open ticket / QR pass
+              {t('trip.openTicketBtn')}
             </button>
             {phase === 'onboard' && (
               <button

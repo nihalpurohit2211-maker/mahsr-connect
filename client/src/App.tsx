@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useApp } from './context/AppContext';
+import { LANG_LABELS, type Lang } from './i18n/translations';
 import Home from './pages/Home';
 import Search from './pages/Search';
 import HelpMePlan from './pages/HelpMePlan';
@@ -81,7 +82,7 @@ function pageSummary(pathname: string, tripId: string | null, platform: number, 
 }
 
 export default function App() {
-  const { ready, activeTripId, demoState, speak, stopSpeaking, speaking, ttsSupported } = useApp();
+  const { ready, activeTripId, demoState, speak, stopSpeaking, speaking, ttsSupported, lang, setLang, t } = useApp();
   const [pathname, setPathname] = useState(window.location.pathname);
   const mainRef = useRef<HTMLElement>(null);
   const isFirstRender = useRef(true);
@@ -190,7 +191,7 @@ export default function App() {
             whiteSpace: 'nowrap',
           }}
         >
-          Sample journey
+          {t('nav.sampleJourney')}
         </span>
 
         <nav className="nav" aria-label="Primary navigation">
@@ -203,7 +204,7 @@ export default function App() {
               navigate('/search');
             }}
           >
-            Find a train
+            {t('nav.findTrain')}
           </a>
           <a
             href="/plan"
@@ -214,7 +215,7 @@ export default function App() {
               navigate('/plan');
             }}
           >
-            Help me plan
+            {t('nav.helpPlan')}
           </a>
           <a
             href={tripHref}
@@ -225,7 +226,7 @@ export default function App() {
               navigate(tripHref);
             }}
           >
-            My Trip
+            {t('nav.myTrip')}
           </a>
 
           <button
@@ -247,11 +248,26 @@ export default function App() {
                 </>
               )}
             </svg>
-            <span>{speaking ? 'Stop voice' : 'Voice guide'}</span>
+            <span>{speaking ? 'Stop voice' : t('nav.voiceGuide')}</span>
           </button>
 
           <DemoControls tripId={tripId || undefined} navigate={navigate} />
         </nav>
+
+        <div className="header-right" style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <select
+            className="lang-select"
+            aria-label="Language"
+            value={lang}
+            onChange={(e) => setLang(e.target.value as Lang)}
+          >
+            {(Object.keys(LANG_LABELS) as Lang[]).map((code) => (
+              <option key={code} value={code}>
+                {code === 'en' ? LANG_LABELS[code].code : LANG_LABELS[code].name}
+              </option>
+            ))}
+          </select>
+        </div>
       </header>
 
       <style>{`
@@ -284,7 +300,7 @@ export default function App() {
             <circle cx="11" cy="11" r="8" />
             <path d="m21 21-4.3-4.3" />
           </svg>
-          <span>Find a train</span>
+          <span>{t('nav.findTrain')}</span>
         </a>
         <a
           href="/plan"
@@ -298,7 +314,7 @@ export default function App() {
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
           </svg>
-          <span>Help me plan</span>
+          <span>{t('nav.helpPlan')}</span>
         </a>
         <a
           href={tripHref}
@@ -313,7 +329,7 @@ export default function App() {
             <rect x="3" y="4" width="18" height="16" rx="2" />
             <path d="M3 10h18" />
           </svg>
-          <span>My Trip</span>
+          <span>{t('nav.myTrip')}</span>
         </a>
       </nav>
     </div>

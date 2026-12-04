@@ -4,6 +4,12 @@ Local-first passenger journey web application for the **Mumbai–Ahmedabad High-
 
 ---
 
+## Features
+
+- **Multilingual support & corridor scope**: `EN / HI / MR / GU` UI translations paired with Web Speech TTS (`en-IN` / `hi-IN` / `mr-IN` / `gu-IN`), scoped to the PS1 Mumbai–Ahmedabad bullet-corridor (`Boisar`, `Surat`, `Ahmedabad`).
+
+---
+
 ## Launch Steps
 
 > **Tested environment**: Node.js `v24.18.0`, npm `11.16.0` (Windows PowerShell).

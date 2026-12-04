@@ -40,6 +40,8 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
     speaking,
     ttsSupported,
     lastSpoken,
+    lang,
+    t,
   } = useApp();
 
   const [busy, setBusy] = useState(true);
@@ -224,7 +226,9 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
               Journey mode · {activeLeg?.serviceId || 'H1'} · Simulated time {clock}
             </div>
             <h1 style={{ marginBottom: 4 }}>
-              {approaching ? 'Approaching Ahmedabad' : `Next stop: ${nextStopName}`}
+              {approaching
+                ? 'Approaching Ahmedabad'
+                : `${t('onboard.nextStop', { station: nextStopName })}: ${nextStopName}`}
             </h1>
             <p className="route tabular">
               Coach {activeLeg?.coach || 'C2'} · Seat {activeLeg?.seat || '12A'} · Destination{' '}
@@ -237,7 +241,7 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
               className={speaking ? 'btn' : 'btn-ghost'}
               onClick={() => (speaking ? stopSpeaking() : speak(spokenSummary))}
             >
-              {speaking ? 'Stop reading' : 'Speak status'}
+              {speaking ? t('trip.stopReading') : t('trip.speak')}
             </button>
             <button
               type="button"
@@ -299,8 +303,10 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
                 </div>
                 <p style={{ fontWeight: 600, color: delayMinutes > 0 ? '#8a1f1f' : 'var(--teal-dark)' }}>
                   {delayMinutes > 0
-                    ? `Running ${delayMinutes} minutes late (scheduled ${nextStopScheduled})`
-                    : 'On schedule'}
+                    ? lang === 'en'
+                      ? `Running ${delayMinutes} minutes late (scheduled ${nextStopScheduled})`
+                      : `${t('onboard.runningLate', { min: delayMinutes, scheduled: nextStopScheduled })} (+${delayMinutes} min · ${nextStopScheduled})`
+                    : t('onboard.onSchedule')}
                 </p>
 
                 <div style={{ marginTop: 12 }}>
@@ -376,7 +382,7 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
                     onClick={simulateArrival}
                     disabled={actionBusy}
                   >
-                    Arrive at Ahmedabad →
+                    {t('onboard.arriveBtn')}
                   </button>
                 </div>
               </div>
