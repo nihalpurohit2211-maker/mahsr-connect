@@ -337,6 +337,7 @@ export interface GuideResponse {
   answer: any;
   followups: string[];
   spoken: string;
+  provider?: string;
 }
 
 export interface DemoState {

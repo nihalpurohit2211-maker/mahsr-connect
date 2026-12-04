@@ -31,6 +31,19 @@ const LAST_MILE_OPTIONS = [
   { value: 'none', label: 'None' },
 ];
 
+const QUOTA_OPTIONS = [
+  { value: 'General', label: 'General' },
+  { value: 'Tatkal', label: 'Tatkal' },
+  { value: 'Premium Tatkal', label: 'Premium Tatkal' },
+  { value: 'Ladies', label: 'Ladies' },
+] as const;
+
+type QuotaOption = (typeof QUOTA_OPTIONS)[number]['value'];
+
+function isQuotaOption(val: string | null): val is QuotaOption {
+  return val === 'General' || val === 'Tatkal' || val === 'Premium Tatkal' || val === 'Ladies';
+}
+
 export default function Search({ navigate }: { navigate: (to: string) => void }) {
   const { scenario, t } = useApp();
   const [stations, setStations] = useState<StationOption[]>(DEFAULT_STATIONS);
@@ -39,6 +52,13 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
   const [to, setTo] = useState('A');
   const [date, setDate] = useState('2027-01-29');
   const [mode, setMode] = useState<'bullet' | 'regular' | 'both'>('bullet');
+  const [quota, setQuota] = useState<QuotaOption>(() => {
+    try {
+      const saved = sessionStorage.getItem('mahsr_quota');
+      if (isQuotaOption(saved)) return saved;
+    } catch {}
+    return 'General';
+  });
   const [firstMile, setFirstMile] = useState<'bus' | 'cab' | 'station'>('bus');
   const [lastMile, setLastMile] = useState<'bus' | 'cab' | 'none'>('bus');
 
@@ -79,6 +99,13 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
     if (qs.get('date')) setDate(qs.get('date')!);
     const qMode = qs.get('mode');
     if (qMode === 'bullet' || qMode === 'regular' || qMode === 'both') setMode(qMode);
+    const qQuota = qs.get('quota');
+    if (isQuotaOption(qQuota)) {
+      setQuota(qQuota);
+      try {
+        sessionStorage.setItem('mahsr_quota', qQuota);
+      } catch {}
+    }
     if (qs.get('firstMile')) {
       const fm = qs.get('firstMile')!;
       if (fm === 'bus' || fm === 'cab' || fm === 'station') setFirstMile(fm);
@@ -99,12 +126,20 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
     if (qs.get('stepFree') === 'true') setStepFree(true);
   }, []);
 
+  const handleQuotaChange = (nextQuota: QuotaOption) => {
+    setQuota(nextQuota);
+    try {
+      sessionStorage.setItem('mahsr_quota', nextQuota);
+    } catch {}
+  };
+
   const buildSearchParams = (overrideDate?: string) => {
     const sp = new URLSearchParams({
       from,
       to,
       date: overrideDate || date || scenario?.date || '2027-01-29',
       mode,
+      quota,
       party,
       firstMile,
       lastMile,
@@ -129,6 +164,9 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
       setError('Origin and destination must be different.');
       return;
     }
+    try {
+      sessionStorage.setItem('mahsr_quota', quota);
+    } catch {}
     setBusy(true);
     const sp = buildSearchParams();
     navigate('/results?' + sp.toString());
@@ -164,6 +202,11 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
       setPlanBusy(false);
     }
   };
+
+  const activeDateIndex = Math.max(
+    0,
+    OPERATING_DATES.findIndex((d) => d.value === date)
+  );
 
   return (
     <section className="search-cover" aria-label="Find a train">
@@ -325,23 +368,49 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
               </div>
             </div>
 
-            {/* 3 Adjacent Dates */}
+            {/* 3 Adjacent Dates — Animated Bullet-Train Track */}
             <div>
               <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
                 {t('search.date')}
               </div>
-              <div className="seg-group" role="group" aria-label="Travel date">
-                {OPERATING_DATES.map((d) => (
-                  <button
-                    key={d.value}
-                    type="button"
-                    className="seg-btn"
-                    aria-pressed={date === d.value}
-                    onClick={() => setDate(d.value)}
+              <div className="date-track-picker" role="group" aria-label="Travel date">
+                <div className="date-track-rail" aria-hidden="true">
+                  <div className="date-track-rail-line" />
+                  <div
+                    className="date-train-glider"
+                    style={{ transform: `translateX(${activeDateIndex * 100}%)` }}
                   >
-                    {d.label}
-                  </button>
-                ))}
+                    <div className="date-train-pill">
+                      <svg viewBox="0 0 36 14" width="32" height="13" aria-hidden="true" className="date-train-svg">
+                        <path
+                          d="M2 11.5h25.5c4.2 0 6.8-2.1 6.8-4.2 0-1.9-2.8-4.3-7.6-4.8H6.5C3.6 2.5 2 4.3 2 6.8v4.7z"
+                          fill="var(--teal)"
+                        />
+                        <path d="M5 5h17v2.4H5z" fill="#e2f2ed" opacity="0.95" />
+                        <path d="M23.5 5h4.2c1.6 0 3.2.9 3.6 2.4h-7.8V5z" fill="#132744" />
+                        <path d="M3 10h28.5" stroke="#F7B53B" strokeWidth="1.4" strokeLinecap="round" />
+                      </svg>
+                    </div>
+                  </div>
+                </div>
+                <div className="date-track-stops">
+                  {OPERATING_DATES.map((d) => {
+                    const [dayName, dayMonth] = d.label.split(', ');
+                    return (
+                      <button
+                        key={d.value}
+                        type="button"
+                        className="date-stop-btn"
+                        aria-pressed={date === d.value}
+                        onClick={() => setDate(d.value)}
+                      >
+                        <span className="date-stop-node" aria-hidden="true" />
+                        <span className="date-stop-day">{dayName},</span>
+                        <span className="date-stop-date">{dayMonth}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
@@ -371,6 +440,26 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>
                 {t('search.scopeNote')}
+              </div>
+            </div>
+
+            {/* Booking Quota */}
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
+                Quota
+              </div>
+              <div className="quota-group" role="group" aria-label="Booking quota">
+                {QUOTA_OPTIONS.map((q) => (
+                  <button
+                    key={q.value}
+                    type="button"
+                    className="quota-pill"
+                    aria-pressed={quota === q.value}
+                    onClick={() => handleQuotaChange(q.value)}
+                  >
+                    {q.label}
+                  </button>
+                ))}
               </div>
             </div>
 

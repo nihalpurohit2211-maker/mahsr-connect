@@ -5,6 +5,27 @@ const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
+
+// Lightweight .env loader (never overwrites existing env vars, never logs secrets)
+(() => {
+  try {
+    const envPath = path.join(__dirname, '.env');
+    if (!fs.existsSync(envPath)) return;
+    const raw = fs.readFileSync(envPath, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const k = trimmed.slice(0, eq).trim();
+      let v = trimmed.slice(eq + 1).trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+        v = v.slice(1, -1);
+      }
+      if (process.env[k] === undefined) process.env[k] = v;
+    }
+  } catch (_) {}
+})();
 const crypto = require('crypto');
 const SQL = require('sql.js');
 const provider = require('./data/provider');
@@ -1607,7 +1628,87 @@ function parseGuideQuery(raw) {
   return { parsedFields, unknownPlace };
 }
 
-app.post('/api/guide', (req, res) => {
+function buildGuideSystemPrompt(trip, legs, demoState) {
+  const scenario = provider.getScenario();
+  const stationsLine = provider.getStations().map((s) => `${s.id}=${s.name}`).join(', ');
+  const datesLine = provider.getDates()
+    .map((d) => `${d} (H1 through-seats: ${provider.getStartingThroughSeats(d, 'H1')})`)
+    .join('; ');
+  const servicesLine = provider.getServices()
+    .map((svc) => {
+      const legsText = svc.stops
+        .map((st) => `${st.station}(${st.arr || '-'}->${st.dep || '-'})`)
+        .join(' ');
+      const totalFare = svc.segmentFares.reduce((a, b) => a + b, 0);
+      return `${svc.id} "${svc.name}" [${svc.railType}] stops: ${legsText}, segmentFares: ₹${svc.segmentFares.join(' + ₹')} (full-route railFare: ₹${totalFare})`;
+    })
+    .join('\n  ');
+  const fm = scenario.firstMile || {};
+  const lm = scenario.lastMile || {};
+  const firstMileLine = `firstMile: ${fm.bus?.name || 'Local B1'} ₹${fm.bus?.fare ?? 20} / cab ₹${fm.cab?.estimatedFare ?? 130}`;
+  const lastMileLine = `lastMile: ${lm.bus?.name || 'Local A2'} ₹${lm.bus?.fare ?? 30} / cab ₹${lm.cab?.estimatedFare ?? 180}`;
+  const tripLine = trip
+    ? `\nActive trip: id=${trip.id}, status=${trip.status}, platform=${trip.platform}, zone=${trip.zone}, legs=${JSON.stringify(legs)}, liftClosed=${Boolean(demoState?.liftClosed)}, delayMinutes=${demoState?.delayMinutes ?? 0}`
+    : '';
+
+  return [
+    'You are the MAHSR Connect travel assistant. Answer concisely using ONLY these verified fixture facts:',
+    `- Stations: ${stationsLine}`,
+    `- Dates: ${datesLine}`,
+    `- Services:\n  ${servicesLine}`,
+    `- ${firstMileLine}`,
+    `- ${lastMileLine}${tripLine}`,
+    'If the user mentions any station outside Boisar (B), Surat (S), or Ahmedabad (A), state that only Boisar, Surat, and Ahmedabad are supported and ask which of them they are travelling between.',
+    'If the user asks for 2027-01-28 (28 Jan) on bullet/H1, note that H1 has 0 through-seats on 28 Jan and suggest checking 29 Jan (8 seats) or 30 Jan (14 seats) or alternative connections.',
+    'Return ONLY valid JSON (no markdown fences, no extra text):',
+    '{"spoken": string, "followup": string|null, "parsedFields": {"from"?: "B"|"S"|"A", "to"?: "B"|"S"|"A", "date"?: "2027-01-28"|"2027-01-29"|"2027-01-30", "mode"?: "bullet"|"regular"|"all", "budget"?: number|null, "sort"?: "cheapest"|"fastest"|"effort", "stepFree"?: boolean}}',
+  ].join('\n');
+}
+
+function sanitizeParsedFields(raw, baseline) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const validStations = new Set(['B', 'S', 'A']);
+  const validDates = new Set(provider.getDates());
+  const validModes = new Set(['bullet', 'regular', 'all']);
+  const validSorts = new Set(['cheapest', 'fastest', 'effort']);
+
+  if (validStations.has(raw.from)) out.from = raw.from;
+  if (validStations.has(raw.to)) out.to = raw.to;
+  if (validDates.has(raw.date)) out.date = raw.date;
+  if (validModes.has(raw.mode)) out.mode = raw.mode;
+  if (typeof raw.budget === 'number' && Number.isFinite(raw.budget) && raw.budget > 0) {
+    out.budget = Math.round(raw.budget);
+  } else if (raw.budget === null && baseline.budget === undefined) {
+    out.budget = null;
+  }
+  if (validSorts.has(raw.sort)) out.sort = raw.sort;
+  if (typeof raw.stepFree === 'boolean') out.stepFree = raw.stepFree;
+  return out;
+}
+
+function parseLlmGuideJson(content) {
+  if (typeof content !== 'string') return null;
+  let cleaned = content.trim();
+  const fenceMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(cleaned);
+  if (fenceMatch) cleaned = fenceMatch[1].trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch (_) {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      } catch (_2) {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+app.post('/api/guide', async (req, res) => {
   try {
     const { intent, tripId, lastLandmark, query } = req.body;
     const rawInput = intent || query || '';
@@ -1622,13 +1723,90 @@ app.post('/api/guide', (req, res) => {
     }
 
     const answer = guideAnswer(rawInput, trip, legs, lastLandmark, demoState);
-    res.json({
+    const ruleResult = {
       answer,
       followups: answer.followups,
       followup: answer.followup,
       parsedFields: answer.parsedFields,
       spoken: answer.spoken,
-    });
+      ...(trip ? { trip } : {}),
+    };
+
+    const shouldCallLlm = Boolean(process.env.NVIDIA_API_KEY)
+      && process.env.MAHSR_DISABLE_LLM !== '1'
+      && typeof query === 'string'
+      && query.trim().length > 0
+      && !intent;
+
+    if (!shouldCallLlm) {
+      return res.json({ ...ruleResult, provider: 'rules' });
+    }
+
+    try {
+      const model = process.env.NVIDIA_MODEL || 'nvidia/nemotron-3.5-super-vl-120b-a12b';
+      const systemPrompt = buildGuideSystemPrompt(trip, legs, demoState);
+      const callNemotron = async (reasoningEffort, timeoutMs) => {
+        const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${process.env.NVIDIA_API_KEY}`,
+          },
+          body: JSON.stringify({
+            model,
+            reasoning_effort: reasoningEffort,
+            temperature: 0.2,
+            max_tokens: 450,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: query.trim() },
+            ],
+          }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!resp.ok) return null;
+        return resp.json();
+      };
+
+      const startedAt = Date.now();
+      const initialEffort = process.env.NVIDIA_REASONING_EFFORT || 'medium';
+      let data = await callNemotron(initialEffort, 9000);
+      if (
+        data &&
+        data?.choices?.[0]?.message?.content == null &&
+        data?.choices?.[0]?.finish_reason === 'length' &&
+        initialEffort !== 'none'
+      ) {
+        const remainingMs = 9000 - (Date.now() - startedAt);
+        if (remainingMs > 1500) {
+          data = await callNemotron('none', remainingMs);
+        }
+      }
+
+      const content = data?.choices?.[0]?.message?.content;
+      const parsed = parseLlmGuideJson(content);
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.spoken !== 'string' || !parsed.spoken.trim()) {
+        return res.json({ ...ruleResult, provider: 'rules' });
+      }
+
+      const spoken = parsed.spoken.trim();
+      const followup = parsed.followup === null
+        ? null
+        : (typeof parsed.followup === 'string' && parsed.followup.trim() ? parsed.followup.trim() : ruleResult.followup);
+      const sanitized = sanitizeParsedFields(parsed.parsedFields, ruleResult.parsedFields);
+      const parsedFields = { ...ruleResult.parsedFields, ...sanitized };
+
+      return res.json({
+        ...ruleResult,
+        parsedFields,
+        followup,
+        spoken,
+        answer: { spoken, followups: ruleResult.followups },
+        provider: 'nemotron-3.5-super-vl',
+      });
+    } catch (_) {
+      return res.json({ ...ruleResult, provider: 'rules' });
+    }
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

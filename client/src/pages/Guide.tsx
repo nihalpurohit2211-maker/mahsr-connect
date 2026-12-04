@@ -17,6 +17,7 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
   const [followup, setFollowup] = useState<string | null>(null);
   const [followups, setFollowups] = useState<string[]>([]);
   const [parsedFields, setParsedFields] = useState<Record<string, any> | null>(null);
+  const [provider, setProvider] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<{ q: string; a: string }[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -33,12 +34,14 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
     if (!q.trim()) return;
     setBusy(true);
     setFollowup(null);
+    setProvider(null);
     try {
       const res: any = await api.guide({ intent: q, tripId, lastLandmark: '', query: q });
       const text = res.spoken || (typeof res.answer === 'string' ? res.answer : '') || '';
       setAnswer(text);
       setFollowup(res.followup || null);
       setFollowups(res.followups || tripChips);
+      setProvider(res.provider || null);
       const pf = res.parsedFields || null;
       setParsedFields(pf && Object.keys(pf).length > 0 ? pf : null);
       if (pf) {
@@ -138,9 +141,27 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
 
           <div className="breakdown" style={{ marginTop: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Guide response
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  Guide response
+                </span>
+                {(provider === 'nemotron-3.5-super-vl' || provider === 'rules') && (
+                  <span
+                    style={{
+                      display: 'inline-block',
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      color: 'var(--text-muted)',
+                      background: 'var(--bg)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 999,
+                      padding: '2px 10px',
+                    }}
+                  >
+                    {provider === 'nemotron-3.5-super-vl' ? 'Nemotron 3.5 Super VL · Grounded' : 'Grounded rules'}
+                  </span>
+                )}
+              </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   type="button"

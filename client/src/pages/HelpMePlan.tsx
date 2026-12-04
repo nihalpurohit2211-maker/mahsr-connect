@@ -19,6 +19,7 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
   const [busy, setBusy] = useState(false);
   const [spoken, setSpoken] = useState('');
   const [followup, setFollowup] = useState<string | null>(null);
+  const [provider, setProvider] = useState<string | null>(null);
   const [hasParsed, setHasParsed] = useState(false);
 
   // Editable chip state
@@ -27,59 +28,130 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
   const [date, setDate] = useState('2027-01-29');
   const [mode, setMode] = useState<'bullet' | 'regular' | 'both'>('bullet');
   const [budget, setBudget] = useState('');
+  const [sort, setSort] = useState<'fastest' | 'cheapest' | 'effort'>('fastest');
   const [stepFree, setStepFree] = useState(false);
 
-  const runGuide = async (text: string) => {
+  interface PlannedFields {
+    from: string;
+    to: string;
+    date: string;
+    mode: 'bullet' | 'regular' | 'both';
+    budget: string;
+    sort: 'fastest' | 'cheapest' | 'effort';
+    stepFree: boolean;
+  }
+
+  const persistToSession = (fields: PlannedFields) => {
+    try {
+      sessionStorage.setItem('mahsr_search_date', fields.date);
+      sessionStorage.setItem('mahsr_date', fields.date);
+      sessionStorage.setItem('mahsr_party', '1');
+      sessionStorage.setItem('mahsr_first_mile', 'bus');
+      sessionStorage.setItem('mahsr_last_mile', 'bus');
+      sessionStorage.setItem('mahsr_planned_search', JSON.stringify(fields));
+    } catch {}
+  };
+
+  const buildParamsFrom = (fields: PlannedFields) => {
+    const sp = new URLSearchParams({
+      from: fields.from,
+      to: fields.to,
+      date: fields.date,
+      mode: fields.mode,
+      sort: fields.sort,
+      party: '1',
+      firstMile: 'bus',
+      lastMile: 'bus',
+    });
+    if (fields.budget.trim()) {
+      sp.set('budget', fields.budget.trim());
+      sp.set('budgetMode', 'strict');
+      sp.set('budgetScope', 'rail');
+    }
+    if (fields.stepFree) sp.set('stepFree', 'true');
+    return sp;
+  };
+
+  const currentFields = (overrideDate?: string): PlannedFields => ({
+    from,
+    to,
+    date: overrideDate || date,
+    mode,
+    budget,
+    sort,
+    stepFree,
+  });
+
+  const goToResultsWith = (fields: PlannedFields) => {
+    if (fields.from === fields.to) return;
+    persistToSession(fields);
+    navigate('/results?' + buildParamsFrom(fields).toString());
+  };
+
+  const goToResults = (overrideDate?: string) => {
+    goToResultsWith(currentFields(overrideDate));
+  };
+
+  const goToSearch = () => {
+    const fields = currentFields();
+    persistToSession(fields);
+    navigate('/search?' + buildParamsFrom(fields).toString());
+  };
+
+  const runGuide = async (text: string, autoOpenResults = false) => {
     if (!text.trim()) return;
     setBusy(true);
     setSpoken('');
     setFollowup(null);
+    setProvider(null);
     try {
       const res: any = await api.guide({ query: text });
       const pf = res?.parsedFields || {};
-      if (pf.from && STATION_NAMES[pf.from]) setFrom(pf.from);
-      if (pf.to && STATION_NAMES[pf.to]) setTo(pf.to);
-      if (pf.date) setDate(pf.date);
-      if (pf.mode === 'bullet' || pf.mode === 'regular' || pf.mode === 'both') setMode(pf.mode);
-      if (pf.budget != null) setBudget(String(pf.budget));
-      if (typeof pf.stepFree === 'boolean') setStepFree(pf.stepFree);
+      const nextFrom = pf.from && STATION_NAMES[pf.from] ? pf.from : from;
+      const nextTo = pf.to && STATION_NAMES[pf.to] ? pf.to : to;
+      const nextDate = pf.date || date;
+      const normalizedMode = pf.mode === 'all' ? 'both' : pf.mode;
+      const nextMode: 'bullet' | 'regular' | 'both' =
+        normalizedMode === 'bullet' || normalizedMode === 'regular' || normalizedMode === 'both'
+          ? normalizedMode
+          : mode;
+      const nextBudget = pf.budget != null ? String(pf.budget) : budget;
+      const nextSort: 'fastest' | 'cheapest' | 'effort' =
+        pf.sort === 'fastest' || pf.sort === 'cheapest' || pf.sort === 'effort' ? pf.sort : sort;
+      const nextStepFree = typeof pf.stepFree === 'boolean' ? pf.stepFree : stepFree;
+
+      setFrom(nextFrom);
+      setTo(nextTo);
+      setDate(nextDate);
+      setMode(nextMode);
+      setBudget(nextBudget);
+      setSort(nextSort);
+      setStepFree(nextStepFree);
       setHasParsed(true);
       setSpoken(res?.spoken || '');
       setFollowup(res?.followup || null);
+      setProvider(res?.provider || null);
+
+      const resolved: PlannedFields = {
+        from: nextFrom,
+        to: nextTo,
+        date: nextDate,
+        mode: nextMode,
+        budget: nextBudget,
+        sort: nextSort,
+        stepFree: nextStepFree,
+      };
+      persistToSession(resolved);
+
+      if (autoOpenResults && resolved.from !== resolved.to) {
+        navigate('/results?' + buildParamsFrom(resolved).toString());
+      }
     } catch {
       setSpoken('Unable to parse right now. Edit the journey chips below and view results directly.');
       setHasParsed(true);
     } finally {
       setBusy(false);
     }
-  };
-
-  const buildParams = (overrideDate?: string) => {
-    const sp = new URLSearchParams({
-      from,
-      to,
-      date: overrideDate || date,
-      mode,
-      party: '1',
-      firstMile: 'bus',
-      lastMile: 'bus',
-    });
-    if (budget.trim()) {
-      sp.set('budget', budget.trim());
-      sp.set('budgetMode', 'strict');
-      sp.set('budgetScope', 'rail');
-    }
-    if (stepFree) sp.set('stepFree', 'true');
-    return sp;
-  };
-
-  const goToResults = (overrideDate?: string) => {
-    if (from === to) return;
-    navigate('/results?' + buildParams(overrideDate).toString());
-  };
-
-  const goToSearch = () => {
-    navigate('/search?' + buildParams().toString());
   };
 
   return (
@@ -106,8 +178,11 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
               placeholder="e.g. Boisar to Ahmedabad on 28 Jan under ₹1000"
               style={{ flex: 1, minWidth: 220 }}
             />
-            <button type="button" className="btn" disabled={busy || !query.trim()} onClick={() => runGuide(query)}>
+            <button type="button" className="btn-outline" disabled={busy || !query.trim()} onClick={() => runGuide(query)}>
               {busy ? 'Checking…' : 'Check options'}
+            </button>
+            <button type="button" className="btn" disabled={busy || !query.trim()} onClick={() => runGuide(query, true)}>
+              {busy ? 'Planning…' : 'Plan & go to Results →'}
             </button>
           </div>
 
@@ -134,6 +209,25 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
             </div>
           )}
 
+          {(provider === 'nemotron-3.5-super-vl' || provider === 'rules') && (
+            <div style={{ marginTop: 8 }}>
+              <span
+                style={{
+                  display: 'inline-block',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  color: 'var(--text-muted)',
+                  background: 'var(--bg)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 999,
+                  padding: '2px 10px',
+                }}
+              >
+                {provider === 'nemotron-3.5-super-vl' ? 'Nemotron 3.5 Super VL · Grounded' : 'Grounded rules'}
+              </span>
+            </div>
+          )}
+
           {followup && (
             <div className="status warn" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <span>{followup}</span>
@@ -151,6 +245,28 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
                   Yes, switch to 29 Jan →
                 </button>
               )}
+            </div>
+          )}
+
+          {hasParsed && (
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => goToResults()}
+                disabled={from === to}
+                style={{ flex: 1, minWidth: 210 }}
+              >
+                Open Results with these details →
+              </button>
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={goToSearch}
+                style={{ flex: 1, minWidth: 210 }}
+              >
+                Open Search form pre-filled →
+              </button>
             </div>
           )}
         </div>
@@ -221,15 +337,25 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
             </div>
           </div>
 
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, cursor: 'pointer', minHeight: 36 }}>
-            <input
-              type="checkbox"
-              checked={stepFree}
-              onChange={(e) => setStepFree(e.target.checked)}
-              style={{ width: 18, height: 18, accentColor: 'var(--teal)', minHeight: 'auto' }}
-            />
-            Step-free access required
-          </label>
+          <div className="field-row" style={{ alignItems: 'end' }}>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="chip-sort">Sort by</label>
+              <select id="chip-sort" value={sort} onChange={(e) => setSort(e.target.value as 'fastest' | 'cheapest' | 'effort')}>
+                <option value="fastest">Fastest</option>
+                <option value="cheapest">Cheapest</option>
+                <option value="effort">Least effort</option>
+              </select>
+            </div>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, cursor: 'pointer', minHeight: 42 }}>
+              <input
+                type="checkbox"
+                checked={stepFree}
+                onChange={(e) => setStepFree(e.target.checked)}
+                style={{ width: 18, height: 18, accentColor: 'var(--teal)', minHeight: 'auto' }}
+              />
+              Step-free access required
+            </label>
+          </div>
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 4 }}>
             <button type="button" className="btn" onClick={() => goToResults()} disabled={from === to} style={{ flex: 1, minWidth: 200 }}>
