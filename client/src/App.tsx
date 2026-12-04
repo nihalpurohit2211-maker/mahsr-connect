@@ -39,7 +39,11 @@ const ROUTES: Route[] = [
 function resolve(pathname: string) {
   for (const r of ROUTES) {
     const m = matchRoute(pathname, r.path);
-    if (m) return { Component: r.component, params: Object.fromEntries(r.path.matchAll(/:(\w+)/g).map((_, i) => [RegExp.$1, m[i]])) };
+    if (m) {
+      const paramNames = Array.from(r.path.matchAll(/:(\w+)/g), (mm) => mm[1]);
+      const params = Object.fromEntries(paramNames.map((name, i) => [name, m[i + 1]]));
+      return { Component: r.component, params };
+    }
   }
   return { Component: Home, params: {} };
 }

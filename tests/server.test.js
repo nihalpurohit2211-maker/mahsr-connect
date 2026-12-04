@@ -1,9 +1,13 @@
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-// Fresh demo world for this test process
+// Isolated test DB: never touch the demo app DB (data/mahsr.sqlite must survive test runs).
+process.env.MAHSR_DB_PATH = path.join(os.tmpdir(), 'mahsr-test-server-' + process.pid + '.sqlite');
 ['mahsr.sqlite', 'mahsr.sqlite-wal', 'mahsr.sqlite-shm'].forEach((f) => {
-  try { fs.unlinkSync(path.join(__dirname, '..', 'data', f)); } catch (_) {}
+  try { fs.unlinkSync(process.env.MAHSR_DB_PATH); } catch (_) {}
+  try { fs.unlinkSync(process.env.MAHSR_DB_PATH + '-wal'); } catch (_) {}
+  try { fs.unlinkSync(process.env.MAHSR_DB_PATH + '-shm'); } catch (_) {}
 });
 require('../server.js'); // listens on :3000
 setTimeout(() => {

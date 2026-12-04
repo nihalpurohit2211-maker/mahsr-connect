@@ -11,7 +11,9 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
   }, [id]);
   if (busy) return <div style={{ padding: 60, textAlign: 'center', color: '#495E65' }}>Arriving…</div>;
   const arr = scenario?.arrival || { exit: 'Exit 2', pickup: 'Bay B', minutes: 4 };
-  const leg = trip?.legs?.[0];
+  const legs = trip?.legs || [];
+  const leg = legs[0];
+  const last = legs[legs.length - 1];
   const finish = () => { sessionStorage.removeItem('mahsr_stage'); navigate('/'); };
   return (
     <div className="card">
@@ -19,7 +21,7 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
       <div className="card-body" style={{ textAlign: 'center' }}>
         <div className="breakdown" style={{ display: 'inline-block', textAlign: 'left', marginBottom: 18 }}>
           <div style={{ fontSize: 20, fontWeight: 700, color: '#006B68' }}>You have arrived</div>
-          <p style={{ color: '#495E65', margin: '8px 0' }}>{STOPS(leg?.toStation)}</p>
+          <p style={{ color: '#495E65', margin: '8px 0' }}>{STOPS(last?.toStation) || last?.toStation}</p>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 14 }}>
             <div style={{ border: '1px solid var(--border)', borderRadius: 9, padding: 10 }}>
               <div style={{ fontSize: 12, color: '#495E65' }}>Exit</div><div style={{ fontWeight: 700 }}>{arr.exit}</div>

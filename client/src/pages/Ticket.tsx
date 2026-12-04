@@ -25,8 +25,10 @@ export default function Ticket({ id, navigate }: { id: string; navigate: (to: st
   if (busy) return <div style={{ padding: 60, textAlign: 'center', color: '#495E65' }}>Loading ticket…</div>;
   if (error || !trip) return <div style={{ padding: 60, textAlign: 'center', color: '#8a1f1f' }}>{error}</div>;
 
-  const leg = trip.legs?.[0];
-  const total = (trip.legs || []).reduce((a: number, l: any) => a + (l.fare || 0), 0);
+  const legs = trip.legs || [];
+  const first = legs[0];
+  const last = legs[legs.length - 1];
+  const total = legs.reduce((a: number, l: any) => a + (l.fare || 0), 0);
 
   return (
     <div className="card">
@@ -40,19 +42,26 @@ export default function Ticket({ id, navigate }: { id: string; navigate: (to: st
       <div className="card-body" style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: 20 }}>
         <div>
           <div className="breakdown" style={{ marginBottom: 14 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
-              <div style={{ fontWeight: 700, fontSize: 16 }}>{leg?.fromStation} → {leg?.toStation}</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>{first?.fromStation} → {last?.toStation}</div>
               <div style={{ fontSize: 12, color: '#495E65' }}>{trip.date}</div>
             </div>
-            <div className="breakdown-row"><span>Service</span><span className="nums">{leg?.serviceId}</span></div>
-            <div className="breakdown-row"><span>Coach / Seat</span><span style={{ fontWeight: 700, color: '#006B68' }}>{leg?.coach}/{leg?.seat}</span></div>
-            <div className="breakdown-row"><span>Time</span><span className="nums">{leg?.dep} → {leg?.arr}</span></div>
+            <div style={{ fontSize: 13, color: '#495E65', marginBottom: 10 }}>{first?.serviceId}{legs.length > 1 ? ' · ' + legs.length + ' legs' : ''}</div>
+            <div className="breakdown-row"><span>Time</span><span className="nums">{first?.dep} → {last?.arr}</span></div>
             <div className="breakdown-row total"><span>Total paid</span><span className="nums">{fmtFare(total)}</span></div>
+            <div style={{ marginTop: 8, fontSize: 12.5, color: '#495E65' }}>
+              {legs.map((l: any, i: number) => (
+                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
+                  <span>{l.serviceId} {l.dep}→{l.arr}</span>
+                  <span style={{ fontWeight: 700, color: '#006B68' }}>{l.coach}/{l.seat}</span>
+                </div>
+              ))}
+            </div>
           </div>
           <div className="breakdown">
             <p style={{ fontSize: 12, color: '#495E65', marginBottom: 8 }}>Booking reference</p>
             <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: 3, fontVariantNumeric: 'tabular-nums', marginBottom: 10, wordBreak: 'break-all' }}>{trip.bookingId}</div>
-            <p style={{ fontSize: 12, color: '#495E65' }}>Show this reference at the station. Seat {leg?.coach}/{leg?.seat} is yours for this journey.</p>
+            <p style={{ fontSize: 12, color: '#495E65' }}>Show this reference at the station. Seat {first?.coach}/{first?.seat} is yours for this journey.</p>
           </div>
           <div style={{ marginTop: 10 }}>
             <button className="btn" onClick={() => navigate('/trip/' + id)} style={{ width: '100%' }}>Open My Trip</button>

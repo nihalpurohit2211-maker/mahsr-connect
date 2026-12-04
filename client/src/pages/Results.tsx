@@ -35,6 +35,7 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
   }, [from, to, mode, party, date]);
 
   const select = (j: any) => {
+    if (j.changes > 0) return; // connecting journeys are planning-only until per-leg seat selection ships
     sessionStorage.setItem('mahsr_selected_journey', JSON.stringify(j));
     sessionStorage.setItem('mahsr_party', party);
     navigate('/seat');
@@ -100,10 +101,11 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                   {changes > 0 ? `  ·  change in ${stationsName(first.to)}` : '  ·  direct'}
                 </div>
                 <div className="journey-meta">{j.duration} min total  ·  {j.walking} min walk  ·  {j.fare} total fare</div>
+                {changes > 0 && <div style={{ fontSize: 12, color: '#7a5a0a', marginTop: 4 }}>Planning only — multi-leg seat selection not yet available</div>}
               </div>
               <div className="journey-actions">
                 <div className="journey-price">{fmtFare(j.fare)}</div>
-                <button className="btn-ghost" style={{ marginTop: 8, fontSize: 12.5, padding: '6px 12px' }} onClick={(e) => { e.stopPropagation(); select(j); }}>Choose</button>
+                <button className="btn-ghost" disabled={changes > 0} style={{ marginTop: 8, fontSize: 12.5, padding: '6px 12px', opacity: changes > 0 ? 0.5 : 1 }} onClick={(e) => { e.stopPropagation(); select(j); }}>{changes > 0 ? 'Planning only' : 'Choose'}</button>
               </div>
             </div>
           );

@@ -5,7 +5,7 @@ import { api } from '../services/api';
 function fmtFare(n: number) { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 }).format(n); }
 
 export default function Review({ navigate }: { navigate: (to: string) => void }) {
-  const { sessionId } = useApp();
+  const { sessionId, scenario } = useApp();
   const rawJourney = sessionStorage.getItem('mahsr_selected_journey');
   const rawSeat = sessionStorage.getItem('mahsr_seat');
   const party = parseInt(sessionStorage.getItem('mahsr_party') || '1', 10);
@@ -18,7 +18,33 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
 
   const first = journey?.legs?.[0];
   const last = journey?.legs[journey.legs.length - 1];
-  const perSeat = journey?.fare || 0;
+
+  // One hold entry per segment so the whole journey is held atomically; per-segment
+  // times/fares come from the scenario timetable (server is the price authority).
+  const segmentSeats = (): any[] => {
+    const seats: any[] = [];
+    if (!journey || !seat) return seats;
+    for (const leg of journey.legs) {
+      const svc = scenario?.services?.find((s) => s.id === leg.serviceId);
+      const stops = svc?.stops;
+      for (let seg = leg.segmentStart; seg <= leg.segmentEnd; seg++) {
+        const segFare = stops ? (svc?.segmentFares?.[seg] || 0) : 0;
+        seats.push({
+          serviceId: leg.serviceId,
+          segmentIndex: seg,
+          coach: seat.coach,
+          seat: seat.seat,
+          from: stops ? stops[seg].station : leg.from,
+          to: stops ? stops[seg + 1].station : leg.to,
+          dep: stops ? stops[seg].dep : leg.dep,
+          arr: stops ? stops[seg + 1].arr : leg.arr,
+          fare: segFare,
+        });
+      }
+    }
+    return seats;
+  };
+  const perSeat = segmentSeats().reduce((s, x) => s + (x.fare || 0), 0);
   const total = perSeat * party;
 
   const confirm = async () => {
@@ -27,9 +53,9 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
     setBusy(true); setError('');
     try {
       const hold = await api.hold({
-        journeyId: (first?.serviceId || seat.serviceId),
+        journeyId: first?.serviceId || seat.serviceId,
         revision: 1,
-        seats: [{ serviceId: seat.serviceId, segmentIndex: seat.segmentIndex ?? 0, coach: seat.coach, seat: seat.seat, from: seat.from, to: seat.to, dep: first?.dep, arr: last?.arr, fare: perSeat }],
+        seats: segmentSeats(),
         ownerSession: sessionId,
         ttlMinutes: 10,
         idempotencyKey: 'hold_' + crypto.randomUUID(),
@@ -67,7 +93,7 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
             <div style={{ fontSize: 13, color: '#495E65', marginBottom: 10 }}>{first?.serviceId} · {first?.from} → {last?.to}</div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, padding: '3px 8px', borderRadius: 20, background: '#E6F3EE', color: '#005250' }}>● Bullet</span>
-              <span style={{ fontSize: 12.5, color: '#495E65' }}>Direct</span>
+              <span style={{ fontSize: 12.5, color: '#495E65' }}>{(journey?.changes || 0) === 0 ? 'Direct' : journey.changes + ' change' + (journey.changes > 1 ? 's' : '')}</span>
             </div>
           </div>
           <div className="breakdown" style={{ marginTop: 12 }}>

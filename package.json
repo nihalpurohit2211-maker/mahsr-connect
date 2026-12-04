@@ -10,7 +10,8 @@
     "start": "npm run build && node server.js",
     "reset": "powershell -Command \"Remove-Item -Force data/mahsr.sqlite -ErrorAction SilentlyContinue; Remove-Item -Force data/mahsr.sqlite-wal -ErrorAction SilentlyContinue; Remove-Item -Force data/mahsr.sqlite-shm -ErrorAction SilentlyContinue; Write-Host 'demo world reset'\"",
     "test": "node tests/run.js",
-    "qr:test": "node tests/qr.js"
+    "qr:test": "node tests/qr.js",
+    "check:type": "tsc --noEmit -p client/tsconfig.json"
   },
   "dependencies": {
     "cors": "^2.8.5",

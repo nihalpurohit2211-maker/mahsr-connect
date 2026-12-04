@@ -52,7 +52,7 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') { ask(query); } }}
               placeholder="Ask: Which platform? · How do I get there? · Repeat"
-              style={{ flex: 1, minHeight: 46, padding: '10px 14px' }}
+              style={{ flex: 1, minHeight: 46, padding: '10px 14px', minWidth: 0 }}
             />
             <button className="btn" disabled={listening || !query.trim()} onClick={() => ask(query)} style={{ minHeight: 46 }}>
               {listening ? 'Speaking…' : 'Ask'}

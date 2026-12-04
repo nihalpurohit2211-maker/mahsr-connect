@@ -1,8 +1,10 @@
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+process.env.MAHSR_DB_PATH = path.join(os.tmpdir(), 'mahsr-test-pc-' + process.pid + '.sqlite');
 ['mahsr.sqlite', 'mahsr.sqlite-wal', 'mahsr.sqlite-shm'].forEach((f) => {
-  try { fs.unlinkSync(path.join(__dirname, '..', 'data', f)); } catch (_) {}
+  try { fs.unlinkSync(process.env.MAHSR_DB_PATH + (f === 'mahsr.sqlite' ? '' : '-' + f.split('.').pop())); } catch (_) {}
 });
 require('../server.js'); // listens on :3000 after db ready
 setTimeout(() => {

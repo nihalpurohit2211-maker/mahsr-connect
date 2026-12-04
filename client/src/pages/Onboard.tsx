@@ -7,18 +7,12 @@ const STOPS: any = { B: 'Boisar', S: 'Surat', A: 'Ahmedabad' };
 export default function Onboard({ id, navigate }: { id: string; navigate: (to: string) => void }) {
   const { scenario } = useApp();
   const [trip, setTrip] = useState<any>(null);
-  const [delay, setDelay] = useState(0);
   const [busy, setBusy] = useState(true);
   const [notified, setNotified] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     api.trip(id).then((t: any) => { setTrip(t); }).finally(() => setBusy(false));
   }, [id]);
-
-  const leg = trip?.legs?.[0];
-  const nextStop = leg?.stops?.[1]?.station || 'A';
-  const baseArr = leg?.arr || '11:00';
-  const eta = delay ? addMinutes(baseArr, delay) : baseArr;
 
   const addMinutes = (hhmm: string, m: number) => {
     const [h, min] = hhmm.split(':').map(Number);
@@ -27,8 +21,15 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
     return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
   };
 
+  const legs = trip?.legs || [];
+  const leg = legs[0];
+  const last = legs[legs.length - 1];
+  const nextStop = leg?.toStation || (last?.toStation || 'A');
+  const baseArr = last?.arr || '11:00';
+  const delay = trip?.delayMinutes || 0;
+  const eta = delay ? addMinutes(baseArr, delay) : baseArr;
+
   const simulateDelay = () => {
-    setDelay(5);
     setNotified((p) => new Set([...p, 'delay_minutes']));
     api.demoEvent({ tripId: id, type: 'delay_minutes', current: '5', serviceTime: '09:30' });
   };
@@ -36,8 +37,8 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
     setNotified((p) => new Set([...p, 'destination_approaching']));
     api.demoEvent({ tripId: id, type: 'destination_approaching', current: 'approaching', serviceTime: '10:55' });
   };
-  const simulateArrival = () => {
-    sessionStorage.setItem('mahsr_stage', 'arrived');
+  const simulateArrival = async () => {
+    try { await api.demoEvent({ tripId: id, type: 'arrive', serviceTime: '11:05' }); } catch (_) {}
     navigate('/arrival/' + id);
   };
 
@@ -61,7 +62,7 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
       <div className="card-body">
         <div className="breakdown" style={{ marginBottom: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: '#495E65', marginBottom: 4 }}>
-            <span>Destination</span><span style={{ fontWeight: 700 }}>{STOPS[leg?.toStation] || leg?.toStation}</span>
+            <span>Destination</span><span style={{ fontWeight: 700 }}>{STOPS[last?.toStation] || last?.toStation}</span>
           </div>
           <div className="breakdown-row"><span>Scheduled arrival</span><span className="nums">{baseArr}</span></div>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 15 }}>

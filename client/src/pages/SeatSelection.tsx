@@ -75,7 +75,7 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
               <div className="seats-grid">
                 {['', 11, 12, 13, 14].map((r, ri) => {
                   if (ri === 0) return <div key={r} style={{ fontSize: 11, color: '#495E65' }}>{r || ''}</div>;
-                  return seats.seats.filter((s: any) => s.row === r).map((s: any) => {
+                  return coach.seats.filter((s: any) => s.row === r).map((s: any) => {
                     const chosen = selected === coach.coach + '/' + s.label;
                     const free = s.free;
                     return (
@@ -104,7 +104,8 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
           <p style={{ fontSize: 13, color: '#495E65', marginBottom: 16 }}>Pick any free seat. Default demo seat is C2/12A (window).</p>
           <button className="btn" disabled={!selected} style={{ width: '100%' }} onClick={() => {
             const sp = seatParts(selected || '');
-            sessionStorage.setItem('mahsr_seat', JSON.stringify({ serviceId, coach: sp?.coach, seat: sp?.row + sp?.letter, from: fromSt, to: toSt, segmentIndex: 0 }));
+            if (!sp) return;
+            sessionStorage.setItem('mahsr_seat', JSON.stringify({ serviceId, coach: sp.coach, seat: sp.row + sp.letter, from: fromSt, to: toSt, segmentIndex: 0 }));
             navigate('/review');
           }}>Continue to review</button>
         </div>

@@ -29,7 +29,8 @@ function initSqlJs() {
 const APP_ROOT = __dirname;
 const DATA_DIR = path.join(APP_ROOT, 'data');
 const SCENARIO_PATH = path.join(DATA_DIR, 'scenario.json');
-const DB_PATH = path.join(DATA_DIR, 'mahsr.sqlite');
+// Tests must never touch the demo app DB: MAHSR_DB_PATH overrides the store location.
+const DB_PATH = process.env.MAHSR_DB_PATH || path.join(DATA_DIR, 'mahsr.sqlite');
 const DEMO_DATE = '2027-01-29'; // Asia/Kolkata
 const IST_OFFSET_MIN = 5 * 60 + 30; // UTC+5:30
 
@@ -217,6 +218,8 @@ async function openDb() {
     );
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
   `);
+  // Migration for existing demo DBs: delayMinutes on trip_state.
+  try { db.exec('ALTER TABLE trip_state ADD COLUMN delayMinutes INTEGER DEFAULT 0'); } catch (_) {}
   seedIfEmpty();
 }
 function seedIfEmpty() {
@@ -281,6 +284,14 @@ function journeyDurationMin(legs) {
   return end - start;
 }
 
+function freeSeatCount(runId, segmentIndex, now) {
+  const row = dbGet(
+    'SELECT COUNT(*) AS c FROM seat_occupancy WHERE runId=? AND segmentIndex=? AND bookingId IS NULL AND (holdId IS NULL OR expiresAt IS NULL OR expiresAt <= ?)',
+    [runId, segmentIndex, now]
+  );
+  return (row && row.c) || 0;
+}
+
 function searchJourneys({ from, to, mode, party = 1, budgetCap, stepFree, sort = 'time' }) {
   if (from === to) return [];
   const minInterchange = scenario.minimumInterchangeMinutes;
@@ -299,24 +310,35 @@ function searchJourneys({ from, to, mode, party = 1, budgetCap, stepFree, sort =
         if (e2.to !== to) continue;
         if (e2.serviceId === e.serviceId) continue;
         if (!railOk(e2.railType)) continue;
-        const ic = minutesDiff(e2.dep, e.arr);
+        // Same-day timetable: an interchange must arrive before it departs.
+        const ic = e2.depMin - e.arrMin;
         if (ic === null || ic < minInterchange) continue;
         connections.push({ legs: [e, e2], interchange: ic });
       }
     }
   }
 
+  const now = Date.now();
   const all = [...direct, ...connections].map((j) => {
     const fare = j.legs.reduce((s, l) => s + l.fare, 0);
     const dur = journeyDurationMin(j.legs);
     const changes = j.legs.length - 1;
     const walking = changes * 6; // indicative walk minutes between platforms
-    return { ...j, fare, duration: dur, changes, walking };
+    // Whole-party confirmed capacity: sellable only if every segment of every
+    // leg has at least `party` seats free (no booking, no active hold).
+    let capacity = Infinity;
+    for (const leg of j.legs) {
+      for (let seg = leg.segmentStart; seg <= leg.segmentEnd; seg++) {
+        capacity = Math.min(capacity, freeSeatCount(leg.serviceId, seg, now));
+      }
+    }
+    return { ...j, fare, duration: dur, changes, walking, capacity };
   });
 
   // hard constraints
   let filtered = all.filter((j) => {
     if (budgetCap != null && j.fare > budgetCap) return false;
+    if (party > (j.capacity || 0)) return false; // never sell a missing leg
     return true;
   });
 
@@ -479,6 +501,11 @@ app.post('/api/bookings', (req, res) => {
         bookingId = 'bk_' + crypto.randomBytes(8).toString('hex');
         db.prepare('INSERT INTO bookings (id, ownerSession, holdId, idempotencyKey, passengers, status, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?)')
           .run([bookingId, ownerSession, holdId, idempotencyKey, JSON.stringify(passengers), 'booked', now, now]);
+        // Server-priced fare: segment fare from the fare table; client-supplied fare is ignored.
+        const segFare = (serviceId, segmentIndex) => {
+          const row = dbGet('SELECT fare FROM segment_fares WHERE serviceId=? AND segmentIndex=?', [serviceId, segmentIndex]);
+          return (row && row.fare) || 0;
+        };
         for (const s of seats) {
           db.prepare('UPDATE seat_occupancy SET holdId=NULL, bookingId=?, expiresAt=NULL WHERE runId=? AND segmentIndex=? AND coach=? AND seat=? AND holdId=?')
             .run([bookingId, s.serviceId, s.segmentIndex, s.coach, s.seat, holdId]);
@@ -487,11 +514,12 @@ app.post('/api/bookings', (req, res) => {
         let li = 0;
         for (const s of seats) {
           db.prepare('INSERT INTO booking_legs (bookingId, legIndex, serviceId, fromStation, toStation, dep, arr, coach, seat, fare) VALUES (?,?,?,?,?,?,?,?,?,?)')
-            .run([bookingId, li++, s.serviceId, s.from, s.to, s.dep, s.arr, s.coach, s.seat, s.fare || 0]);
+            .run([bookingId, li++, s.serviceId, s.from, s.to, s.dep, s.arr, s.coach, s.seat, segFare(s.serviceId, s.segmentIndex)]);
         }
-        // initial live trip state (platform/zone). zone derived from formation + platform order.
-        const initZone = defaultZoneForService(seats[0] && seats[0].serviceId);
-        db.prepare('INSERT OR REPLACE INTO trip_state (tripId, platform, zone, revision) VALUES (?,?,?,1)')
+        // initial live trip state (platform/zone). zone derived from the booked coach + platform order.
+        const first = seats[0] || {};
+        const initZone = defaultZoneForService(first.serviceId, first.coach);
+        db.prepare('INSERT OR REPLACE INTO trip_state (tripId, platform, zone, delayMinutes, revision) VALUES (?,?,?,0,1)')
           .run([bookingId, scenario.initialPlatform, initZone]);
         return bookingId;
       });
@@ -536,7 +564,10 @@ app.get('/api/trips/:id', (req, res) => {
     const hold = dbGet('SELECT * FROM holds WHERE id=?', [b.holdId]);
     const ts = dbGet('SELECT * FROM trip_state WHERE tripId=?', [id]) || {};
     const revision = ts.revision || 1; // shared demo revision
-    const svc = servicesById[legs[0] && legs[0].serviceId];
+    const firstLeg = legs[0] || {};
+    const svc = servicesById[firstLeg.serviceId];
+    const platform = ts.platform != null ? ts.platform : scenario.initialPlatform;
+    const zone = ts.zone || defaultZoneForService(firstLeg.serviceId, firstLeg.coach);
     res.json({
       tripId: b.id,
       bookingId: b.id,
@@ -546,8 +577,9 @@ app.get('/api/trips/:id', (req, res) => {
       revision,
       service: svc ? { id: svc.id, railType: svc.railType } : null,
       legs,
-      platform: ts.platform != null ? ts.platform : scenario.initialPlatform,
-      zone: ts.zone || defaultZoneForService(svc ? svc.id : null),
+      platform,
+      zone,
+      delayMinutes: ts.delayMinutes || 0,
       date: DEMO_DATE,
     });
   } catch (err) {
@@ -555,11 +587,17 @@ app.get('/api/trips/:id', (req, res) => {
   }
 });
 
-function defaultZoneForService(serviceId) {
-  if (!serviceId) return 'D';
-  const pf = scenario.platformZoneOrder['1'] || [];
-  const idx = scenario.formation.indexOf(serviceId === 'H1' ? 'C2' : 'C2');
-  return pf[idx] || 'D';
+function zoneForCoachOnPlatform(serviceId, coachId, platform) {
+  if (!serviceId || !coachId) return 'D';
+  const pf = scenario.platformZoneOrder[String(platform)] || [];
+  const idx = scenario.formation.indexOf(coachId);
+  return pf[idx] != null ? pf[idx] : 'D';
+}
+function defaultZoneForService(serviceId, coachId) {
+  return zoneForCoachOnPlatform(serviceId, coachId, scenario.initialPlatform);
+}
+function defaultZoneForServiceByPlatform(serviceId, coachId, platform) {
+  return zoneForCoachOnPlatform(serviceId, coachId, platform);
 }
 
 // events for a trip (poll by revision / after)
@@ -582,14 +620,22 @@ app.post('/api/demo/events', (req, res) => {
     const now = Date.now();
     const ts = dbGet('SELECT * FROM trip_state WHERE tripId=?', [tripId]) || {};
     const revision = (ts.revision || 0) + 1;
-    let platform = ts.platform; let zone = ts.zone;
+    let platform = ts.platform; let zone = ts.zone; let delayMinutes = ts.delayMinutes || 0;
     if (type === 'platform_change') {
       platform = current != null ? parseInt(current, 10) : platform;
-      const svc = servicesById['H1']; // demo journey uses H1
-      zone = defaultZoneForServiceByPlatform(svc ? svc.id : null, platform);
+      const legs = dbAll('SELECT * FROM booking_legs WHERE bookingId=? ORDER BY legIndex LIMIT 1', [tripId]);
+      const svc = legs && legs[0] ? servicesById[legs[0].serviceId] : null;
+      const coach = legs && legs[0] ? legs[0].coach : null;
+      zone = defaultZoneForServiceByPlatform(svc ? svc.id : null, coach, platform);
+    } else if (type === 'delay_minutes') {
+      delayMinutes = current != null ? parseInt(current, 10) : delayMinutes;
+    } else if (type === 'board') {
+      db.prepare('UPDATE bookings SET status=?, updatedAt=? WHERE id=?').run(['boarded', now, tripId]);
+    } else if (type === 'arrive') {
+      db.prepare('UPDATE bookings SET status=?, updatedAt=? WHERE id=?').run(['arrived', now, tripId]);
     }
-    db.prepare('INSERT OR REPLACE INTO trip_state (tripId, platform, zone, revision) VALUES (?,?,?,?)')
-      .run([tripId, platform, zone, revision]);
+    db.prepare('INSERT OR REPLACE INTO trip_state (tripId, platform, zone, delayMinutes, revision) VALUES (?,?,?,?,?)')
+      .run([tripId, platform, zone, delayMinutes, revision]);
     db.prepare('INSERT INTO alerts (tripId, type, previous, current, serviceTime, createdAt) VALUES (?,?,?,?,?,?)')
       .run([tripId, type, previous || null, current || null, serviceTime || null, now]);
     saveDb();
@@ -598,13 +644,6 @@ app.post('/api/demo/events', (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
-
-function defaultZoneForServiceByPlatform(serviceId, platform) {
-  if (!serviceId) return 'D';
-  const pf = scenario.platformZoneOrder[String(platform)] || [];
-  const idx = scenario.formation.indexOf(serviceId === 'H1' ? 'C2' : 'C2');
-  return pf[idx] || 'D';
-}
 
 // voice guide
 app.post('/api/guide', (req, res) => {
@@ -626,24 +665,27 @@ app.post('/api/guide', (req, res) => {
 
 function guideAnswer(input, trip, legs, lastLandmark) {
   const q = String(input || '').toLowerCase();
-  const platform = (trip && trip.platform) || scenario.initialPlatform;
+  const platform = (trip && trip.platform != null) ? trip.platform : scenario.initialPlatform;
   let zone = (trip && trip.zone) || 'D';
-  if ((!trip || !trip.zone) && legs && legs[0]) {
-    const svc = servicesById[legs[0].serviceId];
-    zone = defaultZoneForService(svc ? svc.id : null);
+  const first = legs && legs[0] ? legs[0] : {};
+  const coach = first.coach || 'C2';
+  const seat = first.seat || '12A';
+  if ((!trip || !trip.zone) && first.serviceId) {
+    zone = defaultZoneForService(first.serviceId, first.coach);
   }
   let spoken = '';
-  let followups = ['Which platform?', 'How do I get there?', 'Repeat'];
+  let followups = ['Which platform?', 'How do I get there?', 'Repeat', 'Where is my seat?'];
   if (q.includes('platform')) {
-    spoken = `Platform ${platform}. Coach C2 is expected in Zone ${zone}.`;
+    spoken = `Platform ${platform}. Coach ${coach} is expected in Zone ${zone}.`;
   } else if (q.includes('how do i get there') || q.includes('get there')) {
-    spoken = `From your last confirmed landmark, proceed through security to Gate ${platform}, then to Zone ${zone}. Step-free route uses the lift.`;
+    spoken = `Proceed through security to Gate ${platform}, then to Zone ${zone} for Coach ${coach}. Step-free route uses the lift.`;
   } else if (q.includes('repeat')) {
-    spoken = `Repeating: Platform ${platform}, Zone ${zone}. Coach C2, seat 12A.`;
+    spoken = `Repeating: Platform ${platform}, Zone ${zone}. Coach ${coach}, seat ${seat}.`;
   } else if (q.includes('where is my seat') || q.includes('seat')) {
-    spoken = `Your seat is ${scenario.defaultSeat}, Coach C2, window side.`;
+    spoken = `Your seat is Coach ${coach}, seat ${seat}.`;
   } else if (trip) {
-    spoken = `Your trip ${trip.id} is ${trip.status}. Next action: proceed to the station.`;
+    const eta = first.arr ? `, expected ${first.arr}` : '';
+    spoken = `Your trip ${trip.id} is ${trip.status}${eta}. Next action: proceed to the station.`;
   } else {
     spoken = `I can help with: Which platform? How do I get there? Repeat. Or ask for station assistance.`;
   }

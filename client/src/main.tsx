@@ -15,12 +15,12 @@ function showError(msg: string) {
   errorBanner.textContent = 'MAHSR Connect client error: ' + msg;
   console.error('CLIENT ERROR:', msg);
 }
-window.onerror = (msg) => { showError(String(msg)); return true; };
-window.onunhandledrejection = (e) => { showError(String(e.reason)); };
+window.onerror = (msg: string | Event) => { showError(String(msg)); return true; };
+window.onunhandledrejection = (e: any) => { showError(String(e?.reason ?? e)); };
 
 // React error boundary so a render error doesn't leave a blank page.
 class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
-  state = { error: null };
+  state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) { return { error }; }
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     showError(error.message + '\n' + (errorInfo.componentStack || '').slice(0, 1500));

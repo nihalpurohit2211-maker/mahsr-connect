@@ -45,30 +45,32 @@ export default function StationBoarding({ id, navigate }: { id: string; navigate
     api.trip(id).then((t: any) => { setTrip(t); setPlatform(t.platform ?? scenario?.initialPlatform); }).catch(() => {}).finally(() => setBusy(false));
   }, [id]);
 
-  const zoneFor = (coach: string) => {
-    if (!platform || !scenario) return '?';
-    const order = scenario.platformZoneOrder[String(platform)];
+  const leg = trip?.legs?.[0];
+  const zoneFor = (coach: string, plt?: number) => {
+    const p = plt ?? platform;
+    if (!p || !scenario) return '?';
+    const order = scenario.platformZoneOrder[String(p)];
     const idx = scenario.formation.indexOf(coach);
     return order && idx >= 0 ? order[idx] : '?';
   };
-  const zone = zoneFor('C2');
+  const zone = zoneFor(leg?.coach || 'C2');
 
   const onPlatformChange = () => {
     const np = platform === 1 ? 2 : 1;
+    const newZone = zoneFor(leg?.coach || 'C2', np);
     setPlatform(np);
     setRevised(true);
-    setMessage(`Platform changed to ${np}. Coach C2 is now in Zone ${zoneFor('C2')}. Your seat is still C2/12A.`);
+    setMessage(`Platform changed to ${np}. Coach ${leg?.coach} is now in Zone ${newZone}. Your seat is still ${leg?.coach}/${leg?.seat}.`);
     api.demoEvent({ tripId: id, type: 'platform_change', current: String(np), previous: String(platform), serviceTime: '08:10' });
   };
 
-  const onBoard = () => {
-    sessionStorage.setItem('mahsr_stage', 'boarded');
+  const onBoard = async () => {
+    try { await api.demoEvent({ tripId: id, type: 'board', serviceTime: '08:05' }); } catch (_) {}
     navigate('/onboard/' + id);
   };
 
   if (busy || !trip || !scenario) return <div style={{ padding: 60, textAlign: 'center', color: '#495E65' }}>Loading station…</div>;
 
-  const leg = trip.legs?.[0];
   const nodes = scenario.stationMap.nodes;
   const edges = scenario.stationMap.edges;
   const start = 'east';
@@ -82,7 +84,7 @@ export default function StationBoarding({ id, navigate }: { id: string; navigate
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <h2 style={{ fontSize: 20 }}>Station &amp; boarding</h2>
-            <p style={{ fontSize: 13, color: '#495E65', marginTop: 4 }}>{trip.date} · Platform {platform} · Gate {platform} · Coach C2 · Seat 12A</p>
+            <p style={{ fontSize: 13, color: '#495E65', marginTop: 4 }}>{trip.date} · Platform {platform} · Gate {platform} · Coach {leg?.coach} · Seat {leg?.seat}</p>
           </div>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: 13, color: '#495E65' }}>Boarding closes {scenario.boardingCloses}</div>
@@ -143,7 +145,7 @@ export default function StationBoarding({ id, navigate }: { id: string; navigate
           </div>
           <div className="breakdown">
             <div style={{ fontWeight: 700, marginBottom: 6 }}>Boarding</div>
-            <div style={{ color: '#495E65', fontSize: 13, marginBottom: 8 }}>{message || `Coach C2 is in Zone ${zone} on Platform ${platform}. Seat 12A is unchanged.`}</div>
+            <div style={{ color: '#495E65', fontSize: 13, marginBottom: 8 }}>{message || `Coach ${leg?.coach} is in Zone ${zone} on Platform ${platform}. Seat ${leg?.seat} is unchanged.`}</div>
             <button className="btn" disabled={!accessible} style={{ width: '100%' }} onClick={onBoard}>
               I’m on board → Journey Mode
             </button>

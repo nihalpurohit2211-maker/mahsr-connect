@@ -37,7 +37,9 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
   }
   if (error) return <div style={{ padding: 60, textAlign: 'center', color: '#8a1f1f' }}>{error}</div>;
 
-  const leg = trip.legs?.[0];
+  const legs = trip.legs || [];
+  const first = legs[0];
+  const last = legs[legs.length - 1];
   const nextAction = trip.status === 'booked' ? 'Proceed to the station' : trip.status === 'at station' ? 'Go to the platform' : trip.status === 'boarded' ? 'You are on board' : 'Review your trip';
 
   return (
@@ -52,12 +54,13 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
       <div className="card-body">
         <div className="breakdown" style={{ marginBottom: 16 }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 8 }}>
-            <span style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{leg?.dep}</span>
+            <span style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{first?.dep}</span>
             <span style={{ color: '#495E65', fontSize: 14 }}>→</span>
-            <span style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{leg?.arr}</span>
+            <span style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{last?.arr}</span>
           </div>
-          <div style={{ color: '#495E65', fontSize: 13, marginBottom: 8 }}>{leg?.serviceId} · {leg?.fromStation} → {leg?.toStation}</div>
-          <div style={{ fontWeight: 700, color: '#006B68' }}>Coach {leg?.coach} · Seat {leg?.seat} · Platform {trip.platform}</div>
+          <div style={{ color: '#495E65', fontSize: 13, marginBottom: 8 }}>{first?.serviceId} · {first?.fromStation} → {last?.toStation}</div>
+          <div style={{ fontWeight: 700, color: '#006B68' }}>Coach {first?.coach} · Seat {first?.seat} · Platform {trip.platform}</div>
+          <div style={{ fontSize: 12.5, color: '#495E65', marginTop: 6 }}>{legs.map((l: any, i: number) => `${l.serviceId} ${l.fromStation}→${l.toStation}`).join('  ·  ')}</div>
           {trip.zone && <div style={{ fontSize: 12.5, color: '#495E65', marginTop: 4 }}>Boarding zone {trip.zone}</div>}
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
