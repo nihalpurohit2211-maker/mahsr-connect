@@ -21,6 +21,7 @@ import StationBoarding from './pages/StationBoarding';
 import Onboard from './pages/Onboard';
 import Arrival from './pages/Arrival';
 import Guide from './pages/Guide';
+import DemoControls from './components/DemoControls';
 
 const ROUTES: Route[] = [
   { path: '/', component: Home },
@@ -58,6 +59,7 @@ export default function App() {
     return () => window.removeEventListener('popstate', on);
   }, []);
   const { Component, params } = resolve(pathname);
+  const tripId = sessionStorage.getItem('mahsr_booking_id');
   if (!ready) return null;
   return (
     <div className="shell">
@@ -71,6 +73,7 @@ export default function App() {
           <a href="/search" className={`nav-link ${pathname === '/search' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); navigate('/search'); }}>Find a train</a>
           <a href="/plan" className={`nav-link ${pathname === '/plan' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); navigate('/plan'); }}>Help me plan</a>
           <a href="#" className="nav-link utility" title="Voice guide">Voice guide</a>
+          {tripId && <DemoControls tripId={tripId} navigate={navigate} />}
         </nav>
       </header>
       <main>
