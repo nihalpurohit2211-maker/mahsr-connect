@@ -1,7 +1,7 @@
 # MAHSR Connect — morning handover
 
 Updated: 2026-12-04 (IST).
-Repo: `mahsr-build-kit` (nested project dir), branch `main`, committed `f8aae7d` (ahead of origin/main by 2; push not attempted — no authorization given). Working tree clean except pre-existing untracked `templates/`.
+Repo: `mahsr-build-kit` (nested project dir), branch `main`, committed `4884383` (ahead of origin/main by 4; push not attempted — no authorization given). Working tree clean except pre-existing untracked `templates/`.
 Remote: origin https://github.com/nihalpurohit2211-maker/mahsr-connect.git (push not yet attempted).
 Local launch: `npm start` → http://localhost:3000 (Express serves `dist/`; `/api` takes precedence).
 Dev: `npm run dev` (Vite :5173 proxies /api to Express :3000).
@@ -18,7 +18,7 @@ Demo clock/reset: scenario date 2027-01-29, clock 07:35 IST; all data labelled s
 | Check | Command | Result |
 |---|---|---|
 | Install | `npm ci` | PASS — 203 packages, 0 vulnerabilities |
-| Build | `npm run build` | PASS — dist/ built, 91 modules |
+| Build | `npm run build` | PASS — dist/ built, 92 modules |
 | Type-check | `npm run check:type` | PASS — tsc clean |
 | Tests | `npm test` | 5/5 PASS (booking, group, platform-change, qr, server) |
 | Isolated test DB | `MAHSR_DB_PATH` env var | PASS — tests never touch data/mahsr.sqlite |
@@ -51,7 +51,7 @@ Demo clock/reset: scenario date 2027-01-29, clock 07:35 IST; all data labelled s
 | T11 | Journey lifecycle (board → Journey Mode → +5 → 11:05 → arrival) | PASS | onboard-refresh.png (ETA 11:05 after refresh); arrival.png |
 | T12 | Notifications once (depart/board/platform/approaching) | PASS | alert-mytrip-change.png, alert-onboard-*.png; server `/api/events` |
 | T13 | Search honesty (date/coverage, no silent default) | PASS | booking.test.js (H2→H1 removed); /api/search |
-| T14 | Budget logic (₹980 vs ₹1,200; soft/strict ₹1,000) | PARTIAL | search returns H2→H3 ₹980 and H1 ₹1,200; soft-budget exception UI not yet built |
+| T14 | Budget logic (₹980 vs ₹1,200; soft/strict ₹1,000) | PASS | soft budget target input + worthwhile-exception callout (₹200 over, 75 min earlier); strict ceiling excludes H1; booking.test.js |
 | T15 | Assistant (mixed-language → editable fields) | PARTIAL | HelpMePlan + /api/guide; not exhaustively UI-tested |
 | T16 | Accessibility (keyboard-only, focus, reduced motion) | PASS | keyboard Tab/Enter smoke; focus styles; `prefers-reduced-motion` |
 | T17 | Responsive (1440/390/320, no overflow, zoom) | PASS | rv3-*.png all clean; console clean |
@@ -65,7 +65,7 @@ Legend: PASS · PARTIAL · PLANNING-ONLY · NOT RUN. Human screen-reader trial =
 
 | PS01 group / step | Status | Evidence | Caveat |
 |---|---|---|---|
-| A Planner | PARTIAL | /api/search; booking.test.js; group.test.js | Connecting shown planning-only; no budget-exception UI |
+| A Planner | PARTIAL | /api/search; booking.test.js; group.test.js | Connecting shown planning-only; soft-budget exception UI built |
 | B Ticket & seat | PARTIAL | flow-ticket.png, group-ticket.png; booking.test.js | Direct non-default seat works; group works via UI |
 | C Live status | PARTIAL | booking.test.js (delay persisted) | onboard-refresh.png shows 11:05 after refresh |
 | D Boarding | PARTIAL | platform-change.test.js; stat-after.png | Zone derivation uses actual booked coach |
@@ -79,10 +79,9 @@ Legend: PASS · PARTIAL · PLANNING-ONLY · NOT RUN. Human screen-reader trial =
 ## Known defects / limitations
 
 - Connecting (multi-leg) journeys: search returns them, but they are marked "Planning only — multi-leg seat selection not yet available" in the UI; single-leg direct and group booking are fully implemented.
-- Soft-budget exception UI (T14) not yet built; search returns both options but no "worthwhile exception" callout.
+- Push to origin not attempted (authorization pending).
 - Human screen-reader trial = NOT RUN (no assistive device available).
 - GPS-derived positioning not used (manual only, as designed); GPS denial falls back to manual.
-- Demo controls drawer (fixed clock/delay/reverse/reset) not yet implemented.
 - Push to origin not attempted (authorization pending).
 
 ## How to run the demo
@@ -100,4 +99,4 @@ npm run build        # vite build to dist/
 
 ## How to resume
 
-Read NEXT.md, then STATUS.md, inspect git, continue at the first unmet gate (next: demo controls drawer, soft-budget exception UI, commit/push if authorized).
+Read NEXT.md, then STATUS.md, inspect git, continue at the first unmet gate (next: soft-budget exception UI T14, commit/push if authorized).

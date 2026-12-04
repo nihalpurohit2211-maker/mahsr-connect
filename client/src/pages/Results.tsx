@@ -23,12 +23,15 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
   const mode = qs.get('mode') || 'bullet';
   const party = qs.get('party') || '1';
   const date = qs.get('date') || scenario?.date || '2027-01-29';
+  const budgetTarget = qs.get('budgetTarget') || '';
   const [journeys, setJourneys] = useState<any[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.search(new URLSearchParams({ from, to, mode, party, date })).then((res: any) => {
+    const searchParams = new URLSearchParams({ from, to, mode, party, date });
+    if (budgetTarget) searchParams.set('budgetTarget', budgetTarget);
+    api.search(searchParams).then((res: any) => {
       setJourneys(res?.journeys || []);
       setBusy(false);
     }).catch((e: any) => { setError(e.message || 'Search failed'); setBusy(false); });
@@ -102,6 +105,11 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                 </div>
                 <div className="journey-meta">{j.duration} min total  ·  {j.walking} min walk  ·  {j.fare} total fare</div>
                 {changes > 0 && <div style={{ fontSize: 12, color: '#7a5a0a', marginTop: 4 }}>Planning only — multi-leg seat selection not yet available</div>}
+                {j.exception && (
+                  <div style={{ fontSize: 12, color: '#7a5a0a', marginTop: 4 }}>
+                    Worthwhile exception: ₹{j.exception.extraCost} over target · arrives {j.exception.timeSaved} min earlier ({j.exception.bestWithinArr} → {j.exception.journeyArr})
+                  </div>
+                )}
               </div>
               <div className="journey-actions">
                 <div className="journey-price">{fmtFare(j.fare)}</div>

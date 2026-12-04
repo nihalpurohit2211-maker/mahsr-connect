@@ -104,6 +104,22 @@ setTimeout(() => {
     const h1b = JSON.parse(freeAgain.body).journeys.find((j) => legsOf(j) === 'H1');
     check('capacity recovers after expiry', h1b && h1b.capacity >= 16, String(h1b && h1b.capacity));
 
+    // soft budget target ₹1,000: H1 (₹1,200) over target → exception info; H2→H3 (₹980) within budget → no exception
+    const soft = await req('/api/search?from=B&to=A&mode=bullet&party=1&budgetTarget=1000', 'GET');
+    const softJourneys = JSON.parse(soft.body).journeys;
+    const h1Soft = softJourneys.find((j) => legsOf(j) === 'H1');
+    const h2h3Soft = softJourneys.find((j) => legsOf(j) === 'H2->H3');
+    check('soft target: H1 over target has exception info', h1Soft && !!h1Soft.exception, JSON.stringify(h1Soft && h1Soft.exception));
+    check('soft target: H1 exception extraCost ₹200', h1Soft && h1Soft.exception && h1Soft.exception.extraCost === 200, h1Soft && h1Soft.exception ? String(h1Soft.exception.extraCost) : '-');
+    check('soft target: H1 exception timeSaved 75 min', h1Soft && h1Soft.exception && h1Soft.exception.timeSaved === 75, h1Soft && h1Soft.exception ? String(h1Soft.exception.timeSaved) : '-');
+    check('soft target: H2→H3 within budget, no exception', h2h3Soft && !h2h3Soft.exception, h2h3Soft ? String(!!h2h3Soft.exception) : '-');
+
+    // strict budget ceiling ₹1,000: H1 (₹1,200) excluded; H2→H3 (₹980) present
+    const strict = await req('/api/search?from=B&to=A&mode=bullet&party=1&budget=1000', 'GET');
+    const strictJourneys = JSON.parse(strict.body).journeys;
+    check('strict ceiling: H1 excluded', !strictJourneys.find((j) => legsOf(j) === 'H1'), JSON.stringify(strictJourneys.map(legsOf)));
+    check('strict ceiling: H2→H3 present', !!strictJourneys.find((j) => legsOf(j) === 'H2->H3'), JSON.stringify(strictJourneys.map(legsOf)));
+
     console.log(fails === 0 ? '\nALL BOOKING BACKBONE TESTS PASS' : '\n' + fails + ' BOOKING BACKBONE TESTS FAILED');
     process.exit(fails === 0 ? 0 : 1);
   })().catch(e => { console.error(e); process.exit(1); });

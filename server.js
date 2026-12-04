@@ -292,7 +292,7 @@ function freeSeatCount(runId, segmentIndex, now) {
   return (row && row.c) || 0;
 }
 
-function searchJourneys({ from, to, mode, party = 1, budgetCap, stepFree, sort = 'time' }) {
+function searchJourneys({ from, to, mode, party = 1, budgetCap, budgetTarget, stepFree, sort = 'time' }) {
   if (from === to) return [];
   const minInterchange = scenario.minimumInterchangeMinutes;
   const direct = [];
@@ -342,6 +342,28 @@ function searchJourneys({ from, to, mode, party = 1, budgetCap, stepFree, sort =
     return true;
   });
 
+  // soft budget target: mark journeys over the target as "worthwhile exceptions"
+  // with exact extra cost and time saved vs the cheapest within-budget option.
+  if (budgetTarget != null) {
+    const withinBudget = filtered.filter((j) => j.fare <= budgetTarget);
+    const bestWithin = withinBudget.reduce((best, j) => (j.fare < best.fare ? j : best), withinBudget[0]);
+    if (bestWithin) {
+      const bestArrMin = hhmmToMinutes(bestWithin.legs[bestWithin.legs.length - 1].arr);
+      for (const j of filtered) {
+        if (j.fare > budgetTarget) {
+          const jArrMin = hhmmToMinutes(j.legs[j.legs.length - 1].arr);
+          j.exception = {
+            extraCost: j.fare - budgetTarget,
+            timeSaved: Math.max(0, bestArrMin - jArrMin),
+            bestWithinFare: bestWithin.fare,
+            bestWithinArr: bestWithin.legs[bestWithin.legs.length - 1].arr,
+            journeyArr: j.legs[j.legs.length - 1].arr,
+          };
+        }
+      }
+    }
+  }
+
   // sort
   if (sort === 'price') filtered.sort((a, b) => a.fare - b.fare || a.duration - b.duration);
   else if (sort === 'effort') filtered.sort((a, b) => a.changes - b.changes || a.duration - b.duration);
@@ -380,11 +402,12 @@ app.get('/api/stations', (req, res) => res.json(Object.values(stations)));
 // search
 app.get('/api/search', (req, res) => {
   try {
-    const { from, to, mode = 'bullet', party, budget, stepFree, sort } = req.query;
+    const { from, to, mode = 'bullet', party, budget, budgetTarget, stepFree, sort } = req.query;
     if (!from || !to) return res.status(400).json({ error: 'from and to required' });
     const results = searchJourneys({
       from, to, mode, party: parseInt(party || '1', 10),
       budgetCap: budget != null ? parseInt(budget, 10) : null,
+      budgetTarget: budgetTarget != null ? parseInt(budgetTarget, 10) : null,
       stepFree: stepFree === 'true',
       sort,
     });
