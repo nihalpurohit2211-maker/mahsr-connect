@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 
@@ -13,11 +13,47 @@ const DEFAULT_STATIONS: StationOption[] = [
   { code: 'A', name: 'Ahmedabad' },
 ];
 
-const OPERATING_DATES = [
-  { value: '2027-01-28', label: 'Thu, 28 Jan' },
-  { value: '2027-01-29', label: 'Fri, 29 Jan' },
-  { value: '2027-01-30', label: 'Sat, 30 Jan' },
-];
+const MIN_DATE = '2027-01-28';
+const MAX_DATE = '2027-03-29';
+const DEFAULT_DATE = '2027-01-29';
+
+interface OperatingDate {
+  value: string;
+  dayName: string;
+  dayMonth: string;
+  badge?: string;
+}
+
+const DEMO_BADGES: Record<string, string> = {
+  '2027-01-28': 'Full H1',
+  '2027-01-29': 'Demo',
+  '2027-01-30': 'Open',
+};
+
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar'];
+
+function buildOperatingDates(): OperatingDate[] {
+  const dates: OperatingDate[] = [];
+  const start = Date.UTC(2027, 0, 28);
+  const end = Date.UTC(2027, 2, 29);
+  for (let ms = start; ms <= end; ms += 86400000) {
+    const dt = new Date(ms);
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    const value = `${y}-${m}-${d}`;
+    dates.push({
+      value,
+      dayName: DAY_NAMES[dt.getUTCDay()],
+      dayMonth: `${dt.getUTCDate()} ${MONTH_NAMES[dt.getUTCMonth()]}`,
+      badge: DEMO_BADGES[value],
+    });
+  }
+  return dates;
+}
+
+const OPERATING_DATES = buildOperatingDates();
 
 const FIRST_MILE_OPTIONS = [
   { value: 'bus', label: 'Local B1 bus' },
@@ -50,7 +86,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
 
   const [from, setFrom] = useState('B');
   const [to, setTo] = useState('A');
-  const [date, setDate] = useState('2027-01-29');
+  const [date, setDate] = useState(DEFAULT_DATE);
   const [mode, setMode] = useState<'bullet' | 'regular' | 'both'>('bullet');
   const [quota, setQuota] = useState<QuotaOption>(() => {
     try {
@@ -96,7 +132,8 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
     const qs = new URLSearchParams(window.location.search);
     if (qs.get('from')) setFrom(qs.get('from')!);
     if (qs.get('to')) setTo(qs.get('to')!);
-    if (qs.get('date')) setDate(qs.get('date')!);
+    const qDate = qs.get('date');
+    if (qDate && OPERATING_DATES.some((d) => d.value === qDate)) setDate(qDate);
     const qMode = qs.get('mode');
     if (qMode === 'bullet' || qMode === 'regular' || qMode === 'both') setMode(qMode);
     const qQuota = qs.get('quota');
@@ -203,6 +240,20 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
     }
   };
 
+  const stopRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const isFirstDateRender = useRef(true);
+
+  useEffect(() => {
+    if (isFirstDateRender.current) {
+      isFirstDateRender.current = false;
+      return;
+    }
+    const el = stopRefs.current[date];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [date]);
+
   const activeDateIndex = Math.max(
     0,
     OPERATING_DATES.findIndex((d) => d.value === date)
@@ -217,7 +268,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
           background-color: #dce7e4;
           background-image: url('/art/corridor.png');
           background-size: cover;
-          background-position: right center;
+          background-position: right 72%;
           background-repeat: no-repeat;
           display: flex;
           align-items: center;
@@ -243,6 +294,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
         .search-panel {
           width: 100%;
           max-width: 480px;
+          min-width: 0;
           background: #ffffff;
           border: 1px solid var(--border);
           border-radius: var(--radius);
@@ -368,48 +420,95 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
               </div>
             </div>
 
-            {/* 3 Adjacent Dates — Animated Bullet-Train Track */}
-            <div>
+            {/* 2-Month Scrollable Dates (61 days) — Animated Bullet-Train Track */}
+            <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
                 {t('search.date')}
               </div>
               <div className="date-track-picker" role="group" aria-label="Travel date">
-                <div className="date-track-rail" aria-hidden="true">
-                  <div className="date-track-rail-line" />
-                  <div
-                    className="date-train-glider"
-                    style={{ transform: `translateX(${activeDateIndex * 100}%)` }}
-                  >
-                    <div className="date-train-pill">
-                      <svg viewBox="0 0 36 14" width="32" height="13" aria-hidden="true" className="date-train-svg">
-                        <path
-                          d="M2 11.5h25.5c4.2 0 6.8-2.1 6.8-4.2 0-1.9-2.8-4.3-7.6-4.8H6.5C3.6 2.5 2 4.3 2 6.8v4.7z"
-                          fill="var(--teal)"
-                        />
-                        <path d="M5 5h17v2.4H5z" fill="#e2f2ed" opacity="0.95" />
-                        <path d="M23.5 5h4.2c1.6 0 3.2.9 3.6 2.4h-7.8V5z" fill="#132744" />
-                        <path d="M3 10h28.5" stroke="#F7B53B" strokeWidth="1.4" strokeLinecap="round" />
-                      </svg>
+                <div className="date-quick-bar">
+                  <div className="date-month-pills" role="group" aria-label="Quick date range">
+                    <button
+                      type="button"
+                      className="date-month-pill"
+                      aria-pressed={date >= '2027-01-28' && date <= '2027-01-30'}
+                      onClick={() => setDate('2027-01-29')}
+                    >
+                      Demo: 28–30 Jan
+                    </button>
+                    <button
+                      type="button"
+                      className="date-month-pill"
+                      aria-pressed={date.startsWith('2027-02')}
+                      onClick={() => setDate('2027-02-01')}
+                    >
+                      Feb 2027
+                    </button>
+                    <button
+                      type="button"
+                      className="date-month-pill"
+                      aria-pressed={date.startsWith('2027-03')}
+                      onClick={() => setDate('2027-03-01')}
+                    >
+                      Mar 2027
+                    </button>
+                  </div>
+                  <input
+                    type="date"
+                    className="date-jump-input"
+                    min={MIN_DATE}
+                    max={MAX_DATE}
+                    value={date}
+                    aria-label="Jump to travel date"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && OPERATING_DATES.some((d) => d.value === val)) {
+                        setDate(val);
+                      }
+                    }}
+                  />
+                </div>
+                <div className="date-track-scroll">
+                  <div className="date-track-inner">
+                    <div className="date-track-rail" aria-hidden="true">
+                      <div className="date-track-rail-line" />
+                      <div
+                        className="date-train-glider"
+                        style={{ transform: `translateX(${activeDateIndex * 96}px)` }}
+                      >
+                        <div className="date-train-pill">
+                          <svg viewBox="0 0 36 14" width="32" height="13" aria-hidden="true" className="date-train-svg">
+                            <path
+                              d="M2 11.5h25.5c4.2 0 6.8-2.1 6.8-4.2 0-1.9-2.8-4.3-7.6-4.8H6.5C3.6 2.5 2 4.3 2 6.8v4.7z"
+                              fill="var(--teal)"
+                            />
+                            <path d="M5 5h17v2.4H5z" fill="#e2f2ed" opacity="0.95" />
+                            <path d="M23.5 5h4.2c1.6 0 3.2.9 3.6 2.4h-7.8V5z" fill="#132744" />
+                            <path d="M3 10h28.5" stroke="#F7B53B" strokeWidth="1.4" strokeLinecap="round" />
+                          </svg>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="date-track-stops">
+                      {OPERATING_DATES.map((d) => (
+                        <button
+                          key={d.value}
+                          ref={(el) => {
+                            stopRefs.current[d.value] = el;
+                          }}
+                          type="button"
+                          className={`date-stop-btn${d.badge ? ' is-demo' : ''}`}
+                          aria-pressed={date === d.value}
+                          onClick={() => setDate(d.value)}
+                        >
+                          <span className="date-stop-node" aria-hidden="true" />
+                          <span className="date-stop-day">{d.dayName},</span>
+                          <span className="date-stop-date">{d.dayMonth}</span>
+                          {d.badge && <span className="date-stop-badge">{d.badge}</span>}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                </div>
-                <div className="date-track-stops">
-                  {OPERATING_DATES.map((d) => {
-                    const [dayName, dayMonth] = d.label.split(', ');
-                    return (
-                      <button
-                        key={d.value}
-                        type="button"
-                        className="date-stop-btn"
-                        aria-pressed={date === d.value}
-                        onClick={() => setDate(d.value)}
-                      >
-                        <span className="date-stop-node" aria-hidden="true" />
-                        <span className="date-stop-day">{dayName},</span>
-                        <span className="date-stop-date">{dayMonth}</span>
-                      </button>
-                    );
-                  })}
                 </div>
               </div>
             </div>

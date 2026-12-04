@@ -234,6 +234,39 @@ async function openDb() {
   seedIfEmpty();
 }
 
+function ensureDateSeeded(database, date) {
+  if (!database || !provider.isValidDateInWindow(date)) return false;
+  const stmtCheck = database.prepare('SELECT 1 AS ok FROM seat_occupancy WHERE date=? LIMIT 1');
+  stmtCheck.bind([date]);
+  const hasRows = stmtCheck.step();
+  stmtCheck.free();
+  if (hasRows) return true;
+
+  const insSvc = database.prepare('INSERT OR IGNORE INTO services (id, railType, date, equipmentId, formation, runRevision) VALUES (?,?,?,?,?,?)');
+  const insSeat = database.prepare('INSERT OR IGNORE INTO seat_occupancy (date, runId, segmentIndex, coach, seat, holdId, expiresAt, bookingId) VALUES (?,?,?,?,?,NULL,NULL,?)');
+  const formation = provider.getFormation();
+  const formationJson = JSON.stringify(formation);
+
+  for (const svc of provider.getServices()) {
+    insSvc.run([svc.id, svc.railType, date, 'EQ-' + svc.id, formationJson, 1]);
+    const numSegments = Math.max(0, svc.stops.length - 1);
+    for (let seg = 0; seg < numSegments; seg++) {
+      const freeSet = provider.getDeterministicFreeSeats(date, svc.id, seg);
+      for (const coach of formation) {
+        for (const s of coachSeats(coach)) {
+          const key = `${coach}/${s.label}`;
+          const bookingId = freeSet.has(key) ? null : 'seed_booked';
+          insSeat.run([date, svc.id, seg, coach, s.label, bookingId]);
+        }
+      }
+    }
+  }
+  insSvc.free();
+  insSeat.free();
+  if (database === db) saveDb();
+  return true;
+}
+
 function seedIfEmpty() {
   const count = (dbGet('SELECT COUNT(*) AS c FROM services') || { c: 0 }).c;
   if (count > 0) {
@@ -250,12 +283,9 @@ function seedIfEmpty() {
   const insStation = db.prepare('INSERT OR IGNORE INTO stations (id, name, lat, lon) VALUES (?,?,?,?)');
   for (const s of provider.getStations()) insStation.run([s.id, s.name, s.lat, s.lon]);
 
-  const insSvc = db.prepare('INSERT OR IGNORE INTO services (id, railType, date, equipmentId, formation, runRevision) VALUES (?,?,?,?,?,?)');
   const insStop = db.prepare('INSERT OR IGNORE INTO service_stops (serviceId, stopIndex, stationId, arr, dep) VALUES (?,?,?,?,?)');
   const insFare = db.prepare('INSERT OR IGNORE INTO segment_fares (serviceId, segmentIndex, fare) VALUES (?,?,?)');
-  const insSeat = db.prepare('INSERT OR IGNORE INTO seat_occupancy (date, runId, segmentIndex, coach, seat, holdId, expiresAt, bookingId) VALUES (?,?,?,?,?,NULL,NULL,?)');
 
-  const formation = provider.getFormation();
   const dates = provider.getDates();
   const now = Date.now();
 
@@ -265,20 +295,7 @@ function seedIfEmpty() {
   }
 
   for (const date of dates) {
-    for (const svc of provider.getServices()) {
-      insSvc.run([svc.id, svc.railType, date, 'EQ-' + svc.id, JSON.stringify(formation), 1]);
-      const numSegments = Math.max(0, svc.stops.length - 1);
-      for (let seg = 0; seg < numSegments; seg++) {
-        const freeSet = provider.getDeterministicFreeSeats(date, svc.id, seg);
-        for (const coach of formation) {
-          for (const s of coachSeats(coach)) {
-            const key = `${coach}/${s.label}`;
-            const bookingId = freeSet.has(key) ? null : 'seed_booked';
-            insSeat.run([date, svc.id, seg, coach, s.label, bookingId]);
-          }
-        }
-      }
-    }
+    ensureDateSeeded(db, date);
   }
 
   db.prepare('INSERT OR REPLACE INTO demo_state (id, clock, liftClosed, connectionUnavailable, activeTripId, eventSeq, processedEventIds) VALUES (1, ?, 0, 0, NULL, 0, ?)')
@@ -611,6 +628,7 @@ function searchJourneys({
   sort = 'time',
 }) {
   if (from === to) return { journeys: [], excluded: [] };
+  ensureDateSeeded(db, date);
   const minInterchange = provider.getMinimumInterchangeMinutes();
   const normalizedMode = mode === 'both' ? 'all' : mode;
   const railOk = (rt) => normalizedMode === 'all' || rt === normalizedMode;
@@ -920,6 +938,10 @@ app.get('/api/search', (req, res) => {
       sort = 'time',
     } = req.query;
     if (!from || !to) return res.status(400).json({ error: 'from and to required' });
+    if (!provider.isValidDateInWindow(date)) {
+      return res.status(400).json({ error: `invalid date; expected YYYY-MM-DD in ${provider.CALENDAR_START}..${provider.CALENDAR_END}` });
+    }
+    ensureDateSeeded(db, date);
     const { journeys, excluded } = searchJourneys({
       date,
       from,
@@ -954,8 +976,12 @@ app.get('/api/runs/:id/seats', (req, res) => {
   try {
     const { id } = req.params;
     const { from, to, date = DEMO_DATE } = req.query;
+    if (!provider.isValidDateInWindow(date)) {
+      return res.status(400).json({ error: `invalid date; expected YYYY-MM-DD in ${provider.CALENDAR_START}..${provider.CALENDAR_END}` });
+    }
     const svc = provider.getService(id);
     if (!svc) return res.status(404).json({ error: 'unknown run' });
+    ensureDateSeeded(db, date);
     const stops = svc.stops;
     const fromIdx = stops.findIndex((s) => s.station === from);
     const toIdx = stops.findIndex((s) => s.station === to);
@@ -1011,6 +1037,10 @@ app.post('/api/holds', (req, res) => {
     if (!journeyId || !seats || !ownerSession) {
       return res.status(400).json({ error: 'journeyId, seats, ownerSession required' });
     }
+    if (!provider.isValidDateInWindow(date)) {
+      return res.status(400).json({ error: `invalid date; expected YYYY-MM-DD in ${provider.CALENDAR_START}..${provider.CALENDAR_END}` });
+    }
+    ensureDateSeeded(db, date);
     const idempotencyKey = req.body.idempotencyKey || crypto.randomBytes(16).toString('hex');
     const now = Date.now();
 
@@ -1098,6 +1128,9 @@ app.post('/api/bookings', (req, res) => {
     const { holdId, ownerSession, passengers, idempotencyKey } = req.body;
     if (!holdId || !ownerSession || !passengers || !idempotencyKey) {
       return res.status(400).json({ error: 'holdId, ownerSession, passengers, idempotencyKey required' });
+    }
+    if (req.body.date != null && !provider.isValidDateInWindow(req.body.date)) {
+      return res.status(400).json({ error: `invalid date; expected YYYY-MM-DD in ${provider.CALENDAR_START}..${provider.CALENDAR_END}` });
     }
 
     const existing = dbGet('SELECT * FROM bookings WHERE idempotencyKey=?', [idempotencyKey]);
@@ -1565,7 +1598,10 @@ function parseGuideQuery(raw) {
   let unknownPlace = null;
 
   // Date parsing
-  if (q.includes('28 jan') || q.includes('2027-01-28') || q.includes('jan 28') || q.includes('28th')) {
+  const isoDateMatch = /\b(\d{4}-\d{2}-\d{2})\b/.exec(q);
+  if (isoDateMatch && provider.isValidDateInWindow(isoDateMatch[1])) {
+    parsedFields.date = isoDateMatch[1];
+  } else if (q.includes('28 jan') || q.includes('2027-01-28') || q.includes('jan 28') || q.includes('28th')) {
     parsedFields.date = '2027-01-28';
   } else if (q.includes('30 jan') || q.includes('2027-01-30') || q.includes('jan 30') || q.includes('30th') || q.includes('tomorrow')) {
     parsedFields.date = '2027-01-30';
@@ -1669,13 +1705,12 @@ function sanitizeParsedFields(raw, baseline) {
   const out = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
   const validStations = new Set(['B', 'S', 'A']);
-  const validDates = new Set(provider.getDates());
   const validModes = new Set(['bullet', 'regular', 'all']);
   const validSorts = new Set(['cheapest', 'fastest', 'effort']);
 
   if (validStations.has(raw.from)) out.from = raw.from;
   if (validStations.has(raw.to)) out.to = raw.to;
-  if (validDates.has(raw.date)) out.date = raw.date;
+  if (provider.isValidDateInWindow(raw.date)) out.date = raw.date;
   if (validModes.has(raw.mode)) out.mode = raw.mode;
   if (typeof raw.budget === 'number' && Number.isFinite(raw.budget) && raw.budget > 0) {
     out.budget = Math.round(raw.budget);

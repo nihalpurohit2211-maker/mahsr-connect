@@ -133,18 +133,67 @@ function getMinimumInterchangeMinutes() {
   return scenario.minimumInterchangeMinutes || 12;
 }
 
+const CALENDAR_START = '2027-01-28';
+const CALENDAR_END = '2027-03-29';
+const DEFAULT_BASE_SEATS = {
+  H1: 12,
+  H2: 8,
+  H3: 6,
+  R1: 6,
+  R2: 12,
+};
+
+function isValidDateInWindow(dateStr) {
+  if (typeof dateStr !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!m) return false;
+  const y = parseInt(m[1], 10);
+  const mo = parseInt(m[2], 10);
+  const d = parseInt(m[3], 10);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== mo - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return false;
+  }
+  return dateStr >= CALENDAR_START && dateStr <= CALENDAR_END;
+}
+
+function hashDateService(date, serviceId) {
+  let h = 0;
+  const str = `${date}:${serviceId}`;
+  for (let i = 0; i < str.length; i++) {
+    h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
 function getStartingThroughSeats(date, serviceId) {
   const byDate = scenario.startingThroughSeatsByDate || {};
   const map = byDate[date];
   if (map && typeof map[serviceId] === 'number') {
     return map[serviceId];
   }
+  if (isValidDateInWindow(date)) {
+    const base = typeof DEFAULT_BASE_SEATS[serviceId] === 'number' ? DEFAULT_BASE_SEATS[serviceId] : 8;
+    const delta = (hashDateService(date, serviceId) % 5) - 2; // -2..+2
+    return Math.max(6, Math.min(DETERMINISTIC_SEAT_ORDER.length, base + delta));
+  }
   return DETERMINISTIC_SEAT_ORDER.length;
 }
 
 function getDeterministicFreeSeats(date, runId, _segmentIndex) {
   const count = getStartingThroughSeats(date, runId);
-  return new Set(DETERMINISTIC_SEAT_ORDER.slice(0, Math.max(0, count)));
+  const freeSet = new Set(DETERMINISTIC_SEAT_ORDER.slice(0, Math.max(0, count)));
+  const byDate = scenario.startingThroughSeatsByDate || {};
+  if (!byDate[date] && isValidDateInWindow(date)) {
+    freeSet.add('C2/12A');
+    freeSet.add('C1/11A');
+    freeSet.add('C1/11B');
+  }
+  return freeSet;
 }
 
 function getBoardingWindow(serviceId) {
@@ -178,6 +227,9 @@ function getDemoEventsScript() {
 }
 
 module.exports = {
+  CALENDAR_START,
+  CALENDAR_END,
+  isValidDateInWindow,
   getScenario,
   getDates,
   getDefaultDate,
