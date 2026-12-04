@@ -1,44 +1,285 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { api } from '../services/api';
+import Alerts from '../components/Alerts';
+
+const STOPS: Record<string, string> = {
+  B: 'Boisar',
+  S: 'Surat',
+  A: 'Ahmedabad',
+};
+
+function toMinutes(hhmm: string): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((hhmm || '').trim());
+  if (!m) return 0;
+  return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+}
+
+function addMinutes(hhmm: string, mins: number): string {
+  if (!mins) return hhmm;
+  let t = toMinutes(hhmm) + mins;
+  while (t < 0) t += 1440;
+  t = t % 1440;
+  return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+}
 
 export default function Arrival({ id, navigate }: { id: string; navigate: (to: string) => void }) {
-  const { scenario } = useApp();
-  const [trip, setTrip] = useState<any>(null);
+  const {
+    scenario,
+    trip,
+    refreshTrip,
+    demoState,
+    speak,
+    stopSpeaking,
+    speaking,
+    ttsSupported,
+    lastSpoken,
+  } = useApp();
+
   const [busy, setBusy] = useState(true);
+  const [copied, setCopied] = useState(false);
+
   useEffect(() => {
-    api.trip(id).then((t: any) => setTrip(t)).finally(() => setBusy(false));
-  }, [id]);
-  if (busy) return <div style={{ padding: 60, textAlign: 'center', color: '#495E65' }}>Arriving…</div>;
-  const arr = scenario?.arrival || { exit: 'Exit 2', pickup: 'Bay B', minutes: 4 };
+    setBusy(true);
+    refreshTrip(id)
+      .catch(() => {})
+      .finally(() => setBusy(false));
+  }, [id, refreshTrip]);
+
   const legs = trip?.legs || [];
-  const leg = legs[0];
   const last = legs[legs.length - 1];
-  const finish = () => { sessionStorage.removeItem('mahsr_stage'); navigate('/'); };
+  const destinationName = STOPS[last?.toStation || 'A'] || 'Ahmedabad';
+
+  const arrInfo = scenario?.arrival || { exit: 'Exit 2', pickup: 'Bay B', minutes: 4 };
+  const lastMile = scenario?.lastMile;
+  const exitLabel = arrInfo.exit || 'Exit 2';
+  const pickupBay = arrInfo.pickup || 'Bay B';
+  const exitWalk = lastMile?.exitWalkMinutes ?? arrInfo.minutes ?? 4;
+  const pickupPoint = `${destinationName} ${exitLabel}, ${pickupBay}`;
+
+  const delayMinutes = trip?.delayMinutes ?? demoState.delayMinutes ?? 0;
+  const baseArr = last?.arr || '11:00';
+  const actualArr = addMinutes(baseArr, delayMinutes);
+
+  const busName = lastMile?.bus?.name || 'Local A2';
+  const busFare = lastMile?.bus?.fare ?? 30;
+  const busRide = lastMile?.bus?.rideMinutes ?? 20;
+  const busWalkHome = lastMile?.bus?.walkHomeMinutes ?? 5;
+  const busDepartures = lastMile?.bus?.departures || ['11:06', '11:26', '11:46', '12:06'];
+
+  const normalReachMin = toMinutes(baseArr) + exitWalk;
+  const actualReachMin = toMinutes(actualArr) + exitWalk;
+  const normalBusDep = busDepartures.find((d) => toMinutes(d) >= normalReachMin) || busDepartures[0];
+  const actualBusDep =
+    busDepartures.find((d) => toMinutes(d) >= actualReachMin) ||
+    busDepartures[busDepartures.length - 1];
+  const missedBus = delayMinutes > 0 && actualBusDep !== normalBusDep;
+  const homeEta = addMinutes(actualBusDep, busRide + busWalkHome);
+
+  const cabUrl = lastMile?.cab?.externalUrl || 'https://www.rapido.bike/';
+  const cabFare = lastMile?.cab?.estimatedFare ?? 180;
+  const cabPickupMin = lastMile?.cab?.pickupMinutes ?? 5;
+  const cabDriveMin = lastMile?.cab?.driveMinutes ?? 18;
+
+  const spokenText = useMemo(() => {
+    const busSentence = missedBus
+      ? `${delayMinutes} minute rail delay means you missed the ${normalBusDep} ${busName} bus. Next bus departs at ${actualBusDep}, home ETA ${homeEta}.`
+      : `Next ${busName} bus departs at ${actualBusDep} from ${pickupBay}, fare ${busFare} rupees, home ETA ${homeEta}.`;
+    return `You have arrived at ${destinationName}. Follow signs to ${exitLabel}, ${pickupBay}, about a ${exitWalk} minute walk. ${busSentence} Or copy pickup point ${pickupPoint} for a cab.`;
+  }, [
+    missedBus,
+    delayMinutes,
+    normalBusDep,
+    busName,
+    actualBusDep,
+    homeEta,
+    pickupBay,
+    busFare,
+    destinationName,
+    exitLabel,
+    exitWalk,
+    pickupPoint,
+  ]);
+
+  const copyPickup = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(pickupPoint);
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setCopied(true);
+    }
+  };
+
+  const finishTrip = () => {
+    try {
+      sessionStorage.removeItem('mahsr_stage');
+    } catch {
+      // ignore
+    }
+    navigate('/');
+  };
+
+  if (busy) {
+    return (
+      <div className="card">
+        <div className="card-body empty">Loading arrival details…</div>
+      </div>
+    );
+  }
+
   return (
-    <div className="card">
-      <div className="section" style={{ padding: '16px 22px' }}><div><h2 style={{ fontSize: 20 }}>Arrival</h2></div></div>
-      <div className="card-body" style={{ textAlign: 'center' }}>
-        <div className="breakdown" style={{ display: 'inline-block', textAlign: 'left', marginBottom: 18 }}>
-          <div style={{ fontSize: 20, fontWeight: 700, color: '#006B68' }}>You have arrived</div>
-          <p style={{ color: '#495E65', margin: '8px 0' }}>{STOPS(last?.toStation) || last?.toStation}</p>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 14 }}>
-            <div style={{ border: '1px solid var(--border)', borderRadius: 9, padding: 10 }}>
-              <div style={{ fontSize: 12, color: '#495E65' }}>Exit</div><div style={{ fontWeight: 700 }}>{arr.exit}</div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <section className="card" aria-label="Arrival and onward travel">
+        <div className="section">
+          <div>
+            <div className="eyebrow">
+              Arrived · {destinationName} · {actualArr}
+              {delayMinutes > 0 ? ` (+${delayMinutes} min)` : ''}
             </div>
-            <div style={{ border: '1px solid var(--border)', borderRadius: 9, padding: 10 }}>
-              <div style={{ fontSize: 12, color: '#495E65' }}>Pickup</div><div style={{ fontWeight: 700 }}>{arr.pickup}</div>
+            <h1 style={{ marginBottom: 4 }}>
+              {exitLabel} · {pickupBay}
+            </h1>
+            <p className="route">
+              {exitWalk}-minute exit walk to pickup bay · Final destination:{' '}
+              {lastMile?.to || 'Sample home, Ahmedabad'}
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={speaking ? 'btn' : 'btn-ghost'}
+              onClick={() => (speaking ? stopSpeaking() : speak(spokenText))}
+            >
+              {speaking ? 'Stop reading' : 'Speak arrival'}
+            </button>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => navigate(`/ticket/${id}`)}
+            >
+              Reopen ticket / QR
+            </button>
+          </div>
+        </div>
+
+        <div className="card-body">
+          {missedBus && (
+            <div className="status warn" role="status" style={{ marginTop: 0, marginBottom: 16 }}>
+              <strong>
+                {delayMinutes} min rail delay → missed {normalBusDep} {busName} → next bus{' '}
+                {actualBusDep}, home ETA {homeEta}.
+              </strong>
+            </div>
+          )}
+
+          <div className="grid" style={{ margin: 0 }}>
+            {/* Onward public bus */}
+            <div className="breakdown" style={{ marginBottom: 0 }}>
+              <div className="eyebrow">Onward public bus</div>
+              <h2 style={{ marginBottom: 6 }}>
+                {busName} · Departs <span className="tabular">{actualBusDep}</span>
+              </h2>
+              <div className="breakdown-row">
+                <span>Pickup bay</span>
+                <strong>
+                  {exitLabel}, {pickupBay} ({exitWalk} min walk)
+                </strong>
+              </div>
+              <div className="breakdown-row">
+                <span>Bus fare (paid separately)</span>
+                <strong className="tabular">₹{busFare}</strong>
+              </div>
+              <div className="breakdown-row">
+                <span>Ride + walk home</span>
+                <span className="tabular">
+                  {busRide} min ride + {busWalkHome} min walk
+                </span>
+              </div>
+              <div className="breakdown-row total">
+                <span>Estimated home arrival</span>
+                <span className="tabular">{homeEta}</span>
+              </div>
+            </div>
+
+            {/* Cab handoff */}
+            <div className="breakdown" style={{ marginBottom: 0 }}>
+              <div className="eyebrow">Cab handoff (external)</div>
+              <h2 style={{ marginBottom: 6 }}>Open Rapido</h2>
+              <p style={{ marginBottom: 12 }}>
+                Estimated fare <strong className="tabular">~₹{cabFare}</strong> ·{' '}
+                {cabPickupMin} min pickup + {cabDriveMin} min drive. External fare is not added to
+                your rail payment.
+              </p>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg)',
+                  marginBottom: 12,
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 700 }}>
+                    Copyable pickup point
+                  </div>
+                  <div style={{ fontWeight: 700 }}>{pickupPoint}</div>
+                </div>
+                <button type="button" className="btn-outline" onClick={copyPickup}>
+                  {copied ? 'Copied' : 'Copy pickup'}
+                </button>
+              </div>
+
+              <a
+                href={cabUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-outline"
+                style={{ width: '100%' }}
+              >
+                Open Rapido (external link) ↗
+              </a>
+              <p style={{ fontSize: 12.5, marginTop: 8 }}>
+                External link only — no cab availability or ride confirmation is claimed.
+              </p>
             </div>
           </div>
-          <div style={{ fontSize: 13, color: '#495E65', marginTop: 10 }}>About {arr.minutes} min to the pickup bay.</div>
+
+          {/* Voice text fallback */}
+          <div className="status" style={{ marginTop: 16 }} aria-live="polite">
+            <strong>Voice / text guide:</strong> {lastSpoken || spokenText}
+            {!ttsSupported && ' (Speech synthesis unavailable — text fallback active.)'}
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+              flexWrap: 'wrap',
+              marginTop: 20,
+            }}
+          >
+            <button type="button" className="btn" onClick={finishTrip}>
+              I'm home
+            </button>
+            <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+              All operations simulated. No real messages or bookings are sent.
+            </span>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-          <button className="btn" onClick={finish} style={{ minHeight: 46 }}>Finish trip</button>
-          <button className="btn-outline" onClick={() => navigate('/ticket/' + id)} style={{ minHeight: 46 }}>Reopen ticket</button>
-        </div>
-        <div style={{ marginTop: 14, fontSize: 12, color: '#495E65' }}>All operations simulated. No real messages are sent.</div>
-      </div>
+      </section>
+
+      <Alerts tripId={id} />
     </div>
   );
 }
-function STOPS(id: string) { const m: any = { B: 'Boisar', S: 'Surat', A: 'Ahmedabad' }; return m[id] || id; }

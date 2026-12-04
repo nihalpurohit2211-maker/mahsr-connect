@@ -2,31 +2,57 @@ import { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 
+const STATION_NAMES: Record<string, string> = {
+  B: 'Boisar',
+  S: 'Surat',
+  A: 'Ahmedabad',
+};
+
 export default function Guide({ navigate }: { navigate: (to: string) => void }) {
-  const { sessionId } = useApp();
-  const tripId = sessionStorage.getItem('mahsr_booking_id');
+  const { activeTripId, speak, stopSpeaking, speaking, ttsSupported } = useApp();
+  const tripId = activeTripId || sessionStorage.getItem('mahsr_booking_id');
+
   const [query, setQuery] = useState('');
   const [answer, setAnswer] = useState('');
+  const [followup, setFollowup] = useState<string | null>(null);
   const [followups, setFollowups] = useState<string[]>([]);
-  const [listening, setListening] = useState(false);
+  const [parsedFields, setParsedFields] = useState<Record<string, any> | null>(null);
+  const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<{ q: string; a: string }[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const chips = ['Which platform?', 'How do I get there?', 'Repeat', 'Where is my seat?'];
+  const [from, setFrom] = useState('B');
+  const [to, setTo] = useState('A');
+  const [date, setDate] = useState('2027-01-29');
+  const [mode, setMode] = useState<'bullet' | 'regular' | 'both'>('bullet');
+
+  const tripChips = ['Which platform?', 'How do I get there?', 'Repeat', 'Where is my seat?'];
+  const planChips = ['Boisar to Ahmedabad on 29 Jan', '28 Jan bullet under ₹1000'];
 
   const ask = async (q: string) => {
     if (!q.trim()) return;
-    setListening(true);
+    setBusy(true);
+    setFollowup(null);
     try {
-      const res = await api.guide({ intent: q, tripId, lastLandmark: '', query: q });
-      setAnswer(res.spoken || res.answer);
-      setFollowups(res.followups || chips);
-      setHistory((h) => [{ q, a: res.spoken || res.answer }, ...h].slice(0, 8));
-    } catch (e: any) {
-      setAnswer('Voice guide is unavailable right now. Try: ' + chips.join(', '));
-      setFollowups(chips);
+      const res: any = await api.guide({ intent: q, tripId, lastLandmark: '', query: q });
+      const text = res.spoken || (typeof res.answer === 'string' ? res.answer : '') || '';
+      setAnswer(text);
+      setFollowup(res.followup || null);
+      setFollowups(res.followups || tripChips);
+      const pf = res.parsedFields || null;
+      setParsedFields(pf && Object.keys(pf).length > 0 ? pf : null);
+      if (pf) {
+        if (pf.from && STATION_NAMES[pf.from]) setFrom(pf.from);
+        if (pf.to && STATION_NAMES[pf.to]) setTo(pf.to);
+        if (pf.date) setDate(pf.date);
+        if (pf.mode === 'bullet' || pf.mode === 'regular' || pf.mode === 'both') setMode(pf.mode);
+      }
+      setHistory((h) => [{ q, a: text }, ...h].slice(0, 8));
+    } catch {
+      setAnswer('Voice guide is unavailable right now. Try: ' + tripChips.join(', '));
+      setFollowups(tripChips);
     } finally {
-      setListening(false);
+      setBusy(false);
       if (inputRef.current) inputRef.current.focus();
     }
   };
@@ -35,52 +61,157 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
     if (inputRef.current) inputRef.current.focus();
   }, []);
 
+  const applyToResults = (overrideDate?: string) => {
+    const sp = new URLSearchParams({
+      from,
+      to,
+      date: overrideDate || date,
+      mode,
+      party: '1',
+      firstMile: 'bus',
+      lastMile: 'bus',
+    });
+    if (parsedFields?.budget != null) {
+      sp.set('budget', String(parsedFields.budget));
+      sp.set('budgetMode', 'strict');
+    }
+    if (parsedFields?.stepFree) sp.set('stepFree', 'true');
+    navigate('/results?' + sp.toString());
+  };
+
   return (
-    <div className="card">
-      <div className="section" style={{ padding: '16px 22px' }}>
-        <div>
-          <h2 style={{ fontSize: 20 }}>Voice guide</h2>
-          <p style={{ fontSize: 13, color: '#495E65', marginTop: 4 }}>{tripId ? 'Trip ' + tripId.slice(0, 8) : 'No active trip'} · typed input, no microphone required</p>
-        </div>
-      </div>
-      <div className="card-body">
-        <div className="breakdown" style={{ marginBottom: 16 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+    <div className="wrap" style={{ maxWidth: 820 }}>
+      <div className="eyebrow">Voice &amp; text guide</div>
+      <h1>Voice guide</h1>
+      <p style={{ marginBottom: 20 }}>
+        {tripId ? `Active trip ${tripId.slice(0, 10)}` : 'No active trip yet'} · Typed input works without a microphone.
+      </p>
+
+      <div className="card">
+        <div className="card-body">
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <input
               ref={inputRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') { ask(query); } }}
-              placeholder="Ask: Which platform? · How do I get there? · Repeat"
-              style={{ flex: 1, minHeight: 46, padding: '10px 14px', minWidth: 0 }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') ask(query);
+              }}
+              placeholder="Ask: Which platform? · How do I get there? · Boisar to Ahmedabad on 29 Jan"
+              style={{ flex: 1, minWidth: 220 }}
             />
-            <button className="btn" disabled={listening || !query.trim()} onClick={() => ask(query)} style={{ minHeight: 46 }}>
-              {listening ? 'Speaking…' : 'Ask'}
+            <button type="button" className="btn" disabled={busy || !query.trim()} onClick={() => ask(query)}>
+              {busy ? 'Checking…' : 'Ask'}
             </button>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
-            {chips.map((c) => (
-              <button key={c} className="btn-outline" onClick={() => { setQuery(c); ask(c); }} style={{ minHeight: 36, padding: '4px 12px', fontSize: 12 }}>{c}</button>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+            {(followups.length > 0 ? followups : tripChips).map((c) => (
+              <button
+                key={c}
+                type="button"
+                className="btn-outline"
+                onClick={() => {
+                  setQuery(c);
+                  ask(c);
+                }}
+                style={{ padding: '6px 12px', fontSize: 13 }}
+              >
+                {c}
+              </button>
+            ))}
+            {planChips.map((c) => (
+              <button
+                key={c}
+                type="button"
+                className="btn-outline"
+                onClick={() => {
+                  setQuery(c);
+                  ask(c);
+                }}
+                style={{ padding: '6px 12px', fontSize: 13 }}
+              >
+                {c}
+              </button>
             ))}
           </div>
-        </div>
-        <div className="breakdown" style={{ minHeight: 80 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: '#495E65', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Guide</div>
-          <div style={{ fontSize: 14, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{answer || 'Ask a question about your current trip. Try “Which platform?” or “How do I get there?”'}</div>
-        </div>
-        {history.length > 0 && (
-          <div style={{ marginTop: 16, borderTop: '1px solid #E8ECE9', paddingTop: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: '#495E65', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Recent</div>
-            {history.map((h, i) => (
-              <div key={i} style={{ fontSize: 13, color: '#495E65', marginBottom: 4 }}>
-                <span style={{ fontWeight: 700, color: '#006B68' }}>Q:</span> {h.q}<br />
-                <span style={{ fontWeight: 700, color: '#132744', marginLeft: 16 }}>A:</span> {h.a}
+
+          <div className="breakdown" style={{ marginTop: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Guide response
+              </span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={!ttsSupported || (!answer && !speaking)}
+                  onClick={() => (speaking ? stopSpeaking() : speak(answer))}
+                  style={{ padding: '4px 12px', fontSize: 13 }}
+                >
+                  {speaking ? 'Stop speaking' : 'Speak'}
+                </button>
               </div>
-            ))}
+            </div>
+            <div style={{ fontSize: 15, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+              {answer || 'Ask a question about your current trip or describe a journey to plan.'}
+            </div>
           </div>
-        )}
-        <div style={{ marginTop: 14, fontSize: 12, color: '#495E65' }}>
-          Typed input and keyboard work without a microphone or audio. Follow-ups like “Repeat” use the last trip state. No permission is needed to complete the same task.
+
+          {followup && (
+            <div className="status warn" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span>{followup}</span>
+              {followup.includes('29 Jan') && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '6px 12px', fontSize: 13 }}
+                  onClick={() => applyToResults('2027-01-29')}
+                >
+                  Switch to 29 Jan →
+                </button>
+              )}
+            </div>
+          )}
+
+          {parsedFields && (
+            <div style={{ marginTop: 12, padding: 12, background: 'var(--bg)', borderRadius: 10, border: '1px solid var(--border)' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 8 }}>
+                Editable journey chips
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="chip">{STATION_NAMES[from] || from} → {STATION_NAMES[to] || to}</span>
+                <select value={date} onChange={(e) => setDate(e.target.value)} aria-label="Travel date" style={{ minHeight: 38 }}>
+                  <option value="2027-01-28">28 Jan 2027</option>
+                  <option value="2027-01-29">29 Jan 2027</option>
+                  <option value="2027-01-30">30 Jan 2027</option>
+                </select>
+                <select value={mode} onChange={(e) => setMode(e.target.value as 'bullet' | 'regular' | 'both')} aria-label="Rail mode" style={{ minHeight: 38 }}>
+                  <option value="bullet">Bullet only</option>
+                  <option value="regular">Regular only</option>
+                  <option value="both">Both</option>
+                </select>
+                <button type="button" className="btn" style={{ padding: '6px 14px', fontSize: 13.5 }} onClick={() => applyToResults()}>
+                  Apply &amp; view results →
+                </button>
+              </div>
+            </div>
+          )}
+
+          {history.length > 0 && (
+            <div style={{ marginTop: 16, borderTop: '1px solid var(--border-soft)', paddingTop: 12 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Recent
+              </div>
+              {history.map((h, i) => (
+                <div key={i} style={{ fontSize: 13.5, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  <strong style={{ color: 'var(--teal)' }}>Q:</strong> {h.q}
+                  <br />
+                  <strong style={{ color: 'var(--text)', marginLeft: 12 }}>A:</strong> {h.a}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

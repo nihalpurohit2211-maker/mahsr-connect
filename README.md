@@ -1,70 +1,84 @@
 # MAHSR Connect
 
-Local passenger journey web app built from the MAHSR build kit. Works offline with no API keys and no paid services. All data is local and simulated (see `data/scenario.json`).
+Local-first passenger journey web application for the **Mumbai–Ahmedabad High-Speed Rail (MAHSR)** corridor (NavUtkarsh × Leo Hackathon PS1). Built with React, TypeScript, Vite, Express, and `sql.js` (pure-JS SQLite — no native build, no API keys, no paid services).
 
-## Runtime (tested)
-- Node.js v24.18.0, npm 11.16.0
-- OS: Windows (PowerShell)
+---
 
-## Install
-```
-cd app
+## Launch Steps
+
+> **Tested environment**: Node.js `v24.18.0`, npm `11.16.0` (Windows PowerShell).
+
+```bash
 npm install
-```
-(Installs Express, sql.js [pure-JS SQLite — no native build], qrcode, Vite, React, TypeScript.)
-
-## One local start command
-```
+npm run check:type
+npm run build
 npm start
 ```
-Runs the production build and starts the server at **http://localhost:3000**. Open that URL in a browser.
 
-## Dev mode (client + server on one origin)
-```
-npm run dev
-```
-Vite on http://localhost:5173 proxies `/api` to the Express server on :3000. Single browser origin.
+- **Production server**: `npm start` builds `dist/` and serves both the UI and `/api/*` from **http://localhost:3000**.
+- **Development mode**: `npm run dev` runs Express (`:3000`) and Vite (`:5173`, proxying `/api` to `:3000`) on a single origin.
+- **Tests**: `npm test` runs `tests/run.js` (isolated temporary DB via `MAHSR_DB_PATH` so `data/mahsr.sqlite` is preserved). `npm run qr:test` runs the independent QR decoder check.
 
-## Demo start / reset
-- Start: `npm start` → http://localhost:3000
-- Try a sample trip: click **“Try a sample trip (Boisar → Ahmedabad)”** on the home page (no account wall).
-- Reset the isolated demo world (clears bookings/holds): `npm run reset`, then `npm start`.
+---
 
-## Nine-step demo journey (sample trip)
-1. **Find a train** — home → “Try a sample trip” (Boisar → Ahmedabad, Bullet only, 29 Jan 2027).
-2. **Select a service** — results show H1 08:30→11:00 (150 min, ₹1,200/person); choose H1.
-3. **Book a seat** — SeatSelection defaults to Coach C2 / Seat 12A (window); tap Continue.
-4. **Confirm** — Review: enter passenger name, confirm booking. Seat held 10 min; atomic hold means exactly one session wins a seat race.
-5. **Open QR ticket** — Ticket page shows QR encoding the opaque booking reference, readable ref + seat; works offline after first load.
-6. **Navigate station** — My Trip → “Go to station & boarding”; map shows Platform 1, Coach C2 in Zone D, seat 12A; step-free toggle available.
-7. **Platform change** — trigger “Simulate platform change” → Platform 2, Coach C2 now Zone B; My Trip, map and Voice guide (“Which platform?”) all report revised zone; ticket retains seat 12A.
-8. **Board / Journey Mode** — “I’m on board” → Journey Mode (next stop, ETA, coach/seat; persists on refresh).
-9. **Live updates & arrival** — demo +5 min delay, destination approaching, then Arrive → Arrival shows Exit 2 / Pickup Bay B.
+## Demo Date & Scenario Reset
 
-## Tests
-```
-npm test
-```
-Runs `tests/run.js`: server tests (search, seats, seat-race, idempotent retry, trip snapshot, events, voice guide), platform-change tests (platform 1/zone D → platform 2/zone B, seat keeps 12A, voice revised), and the QR encoder test.
-```
-npm run qr:test
-```
-QR encoder test only.
+- **Default demo date**: `2027-01-29` (`Asia/Kolkata` / IST), starting clock `07:35`.
+- **Available dates**: `2027-01-28` (H1 sold out), `2027-01-29` (default), `2027-01-30`.
+- **Resetting the demo world**:
+  - **UI**: Open the **Demo** drawer (collapsed at top) and click **Reset** (calls `POST /api/demo/reset` after confirmation).
+  - **CLI**: Run `npm run reset` to remove `data/mahsr.sqlite` (`-wal`/`-shm`), then `npm start` to re-seed from `data/scenario.json`.
 
-## Production build
-```
-npm run build
-```
-Outputs to `app/dist`, served by `npm start` through a single origin (`/api` routes take precedence).
+### Deployment Storage Limitations
 
-## Key-free fallback
-No accounts, API keys, paid services, or external publishing. `better-sqlite3` was rejected (native compile needs Visual Studio on Windows); fell back to `sql.js` (pure-JS SQLite via WASM). Speech recognition is optional — the voice guide works with typed input and keyboard only.
+`render.yaml` deploys as a Node web service (`npm ci && npm run build`, `npm start`). Because persistence uses a local SQLite file (`data/mahsr.sqlite` via `sql.js`), **storage on Render and similar container platforms is ephemeral**: bookings, holds, and demo state reset whenever the container restarts or redeploys unless a persistent disk is attached and `MAHSR_DB_PATH` points to it.
 
-## Optional live setup
-See `integrations.md` in the kit for optional live operator/provider connections (read-only contract, no credentials supplied). Not required for the sample journey.
+---
 
-## Data
-Canonical source of truth: `data/scenario.json` (date 2027-01-29, Asia/Kolkata, stations Boisar/Surat/Ahmedabad, services H1/H2/H3/R1/R2).
+## Simulation Boundaries
 
-## Logs and status
-`BUILD_LOG.md` and `STATUS.md` are kept in the app root after each integrated task.
+All data is wholly simulated from `data/scenario.json` via `data/provider.js`:
+- **Synthetic timetable & inventory**: 3 adjacent dates (`2027-01-28`..`30`), 3 stations (`B` Boisar, `S` Surat, `A` Ahmedabad), and 5 fictional services (`H1` Corridor Express, `H2` Surat Link, `H3` Ahmedabad Link, `R1` Coastal Connector, `R2` Gujarat Day Express).
+- **No real payments**: The confirmation dialog displays a demo total and a mock QR encoding `https://www.youtube.com/` (`"Demo QR opens YouTube. No payment."`); **Simulate payment** completes the demo booking. The issued ticket QR encodes only the opaque demo booking reference.
+- **No continuous GPS or live operator feed**: Train progress is an animated SVG marker driven by the scenario clock. Indoor position uses selected station landmarks; external cab handoff opens `https://www.rapido.bike/` with estimated fares only (never added to rail payment).
+
+---
+
+## API Contract
+
+See [contracts.md](file:///C:/Users/Intel/Desktop/projects/mahsr-build-kit/mahsr-build-kit/contracts.md) for full request/response schemas, units, IST date rules, revision semantics, and `400`/`409` error contracts across `GET /api/scenario`, `/api/stations`, `/api/search`, `/api/runs/:id/seats`, `/api/trips/:id`, `/api/trips/:id/events`, and `POST /api/holds`, `/api/bookings`, `/api/guide`, `/api/demo/events`, `/api/demo/reset`.
+
+---
+
+## Comparison with Existing Systems
+
+Based on `submission.md` references:
+- **DB Navigator** ([reference](https://int.bahn.de/en/booking-information/db-navigator)) documents coach sequences, journey notifications, and alternative travel options.
+- **Google Maps** ([reference](https://support.google.com/maps/answer/6396990?hl=en)) documents accessible public-transport routing.
+- **MAHSR Connect** demonstrates a unified, single-trip state loop in the MAHSR scenario: contextual door-to-door planning, atomic segment inventory, booked coach/seat, step-free station wayfinding (recomputing Platform 1 Zone D → Platform 2 Zone B on platform change), and scripted journey alerts all update from one persisted trip revision.
+
+---
+
+## PS1 A–G Implementation Checklist
+
+| Group | PS1 Requirement | Status | Observed Implementation |
+|---|---|---|---|
+| **A** | Journey Planner | Implemented | Direct & 1-change Surat routes (`H1`–`H3`, `R1`–`R2`), 12-min interchange, soft/strict budget (`rail`/`door`), fastest/cheapest/effort sort, first/last-mile feeders, rule-based `HelpMePlan`. |
+| **B** | Ticket & Seat Booking | Implemented | Per-segment seat availability (`/api/runs/:id/seats`), atomic SQLite holds (10-min TTL), idempotent confirmation, simulated payment dialog, independent QR ticket (`Ticket.tsx`). |
+| **C** | Live Train Status | Implemented | Simulated scenario clock, SVG route progress (`RouteMap.tsx`), current section, next stop, ETA, and `+5` min delay persistence. |
+| **D** | Platform & Boarding | Implemented | Coach-to-zone mapping from `formation` and `platformZoneOrder` (`StationBoarding.tsx`), platform change 1→2 shifting `C2` from Zone `D` to `B`, boarding open/close window. |
+| **E** | Station Navigation | Implemented | Dijkstra shortest-path station graph (`East entrance → Security → Lift/Stairs → Gate → Zone → Coach → Seat`), step-free toggle, lift-closed assistance fallback, POI nodes. |
+| **F** | Journey Mode | Implemented | Explicit `board` transition (`Onboard.tsx`), live section/ETA, arrival guidance to `Exit 2, Bay B` (`Arrival.tsx`), onward bus/cab handoff, planning-only disruption alternatives. |
+| **G** | Smart Notifications | Implemented | Scripted `Next event` progression (`08:00` reminder, `08:05` boarding, `08:10` platform change, `10:55` approaching, `11:05` arrival) deduplicated by `eventId` and `revision` (`Alerts.tsx`). |
+
+---
+
+## Verification & Measured Demo Proof (Placeholder)
+
+> *To be populated after Phase 2 E2E browser verification.*
+
+- **Type-check (`npm run check:type`)**: _Pending Phase 2 final run_
+- **Production build (`npm run build`)**: _Pending Phase 2 final run_
+- **Automated tests (`npm test`)**: _Pending Phase 2 final run_
+- **Browser journeys (`390×844`, `1440×900`, `320px`)**: _Pending Phase 2 verification_
+- **Measured demo rehearsal time / wrong-zone observations**: _Pending Phase 2 rehearsal_

@@ -1,13 +1,15 @@
 // MAHSR Connect - server.js
 // Node/Express + sql.js (pure-JS SQLite, no native build, no keys).
-// Canonical data: data/scenario.json. All times Asia/Kolkata, demo date 2027-01-29.
+// Canonical fixture access via data/provider.js. All times Asia/Kolkata.
 const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const QRCode = require('qrcode');
 const SQL = require('sql.js');
+const provider = require('./data/provider');
+
+const { hhmmToMinutes, minutesToHhmm } = provider;
 
 // Promisify sql.js init (loads WASM)
 const SQL_JS_DIR = path.dirname(require.resolve('sql.js'));
@@ -28,42 +30,21 @@ function initSqlJs() {
 
 const APP_ROOT = __dirname;
 const DATA_DIR = path.join(APP_ROOT, 'data');
-const SCENARIO_PATH = path.join(DATA_DIR, 'scenario.json');
 // Tests must never touch the demo app DB: MAHSR_DB_PATH overrides the store location.
 const DB_PATH = process.env.MAHSR_DB_PATH || path.join(DATA_DIR, 'mahsr.sqlite');
-const DEMO_DATE = '2027-01-29'; // Asia/Kolkata
+const DEMO_DATE = provider.getDefaultDate(); // '2027-01-29' Asia/Kolkata
 const IST_OFFSET_MIN = 5 * 60 + 30; // UTC+5:30
 
-// ---- time helpers (never subtract strings) ----
-function hhmmToMinutes(s) {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(String(s));
-  if (!m) return null;
-  return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
-}
-function minutesToHhmm(total) {
-  total = ((total % 1440) + 1440) % 1440;
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
-}
-// Base epoch (ms) for demo date 00:00 IST
-const BASE_EPOCH_MS = Date.UTC(2027, 0, 29, 18, 30, 0, 0); // 2027-01-29 00:00 IST = 18:30 UTC prev day
-// Actually compute: 2027-01-29 00:00:00 IST = 2027-01-28 18:30:00 UTC
+// Base epoch (ms) for demo date 00:00 IST (2027-01-28 18:30:00 UTC)
+const BASE_EPOCH_MS = Date.UTC(2027, 0, 28, 18, 30, 0, 0);
 function hhmmToEpoch(s, dayOffset = 0) {
   const mins = hhmmToMinutes(s);
   if (mins === null) return null;
   return BASE_EPOCH_MS + dayOffset * 86400000 + mins * 60000;
 }
-function epochToIstString(ms) {
-  const d = new Date(ms);
-  // IST = UTC + 5:30
-  const istMs = ms + IST_OFFSET_MIN * 60000;
-  const dd = new Date(istMs);
-  const h = String(dd.getUTCHours()).padStart(2, '0');
-  const m = String(dd.getUTCMinutes()).padStart(2, '0');
-  return h + ':' + m;
-}
-// sql.js 1.10 Statement has get()/run()/step() but no all(); small helpers:
+
+// sql.js 1.10 Statement helpers
+let db;
 function dbAll(stmtSql, params = []) {
   const stmt = db.prepare(stmtSql);
   stmt.bind(params);
@@ -80,7 +61,6 @@ function dbGet(stmtSql, params = []) {
   stmt.free();
   return row;
 }
-// Explicit transaction wrapper (sql.js db.run(callback) is not a transaction wrapper).
 function transaction(fn) {
   db.exec('BEGIN');
   try {
@@ -93,32 +73,29 @@ function transaction(fn) {
   }
 }
 
-// ---- load scenario ----
-const scenario = JSON.parse(fs.readFileSync(SCENARIO_PATH, 'utf8'));
-const stations = {};
-for (const s of scenario.stations) {
-  stations[s[0]] = { id: s[0], name: s[1], lat: s[2], lon: s[3] };
-}
-const servicesById = {};
-for (const svc of scenario.services) {
-  servicesById[svc.id] = svc;
+function saveDb() {
+  try {
+    fs.writeFileSync(DB_PATH, Buffer.from(db.export()));
+  } catch (e) {
+    console.warn('db save failed:', e.message);
+  }
 }
 
 // ---- build directed edges (legs) from service stops ----
-// An edge = boarding at stop i, alighting at stop j (j>i), requires dep at i and arr at j.
 function buildEdges() {
   const edges = [];
-  for (const svc of scenario.services) {
+  for (const svc of provider.getServices()) {
     const stops = svc.stops;
     for (let i = 0; i < stops.length; i++) {
-      if (stops[i].dep == null) continue; // cannot board
+      if (stops[i].dep == null) continue;
       for (let j = i + 1; j < stops.length; j++) {
-        if (stops[j].arr == null) continue; // cannot alight
+        if (stops[j].arr == null) continue;
         const segFares = svc.segmentFares.slice(i, j);
         const fare = segFares.reduce((a, b) => a + b, 0);
         edges.push({
           id: svc.id + ':' + i + '->' + j,
           serviceId: svc.id,
+          serviceName: svc.name || svc.id,
           railType: svc.railType,
           from: stops[i].station,
           to: stops[j].station,
@@ -128,7 +105,7 @@ function buildEdges() {
           arrMin: hhmmToMinutes(stops[j].arr),
           fare,
           segmentStart: i,
-          segmentEnd: j - 1, // inclusive segment indices used
+          segmentEnd: j - 1,
           numSegments: j - i,
         });
       }
@@ -139,50 +116,27 @@ function buildEdges() {
 const EDGES = buildEdges();
 
 // ---- seat map helpers ----
-const seatLayout = scenario.seatLayout; // rows, letters, aisleBetween, windows
-const formation = scenario.formation; // ["C1","C2","C3","C4"]
 function coachSeats(coach) {
+  const layout = provider.getSeatLayout();
   const seats = [];
-  for (const row of seatLayout.rows) {
-    for (const letter of seatLayout.letters) {
+  for (const row of layout.rows) {
+    for (const letter of layout.letters) {
       seats.push({ coach, row, letter, label: row + letter });
     }
   }
   return seats;
 }
-function allSeats() {
-  const out = [];
-  for (const coach of formation) {
-    for (const s of coachSeats(coach)) out.push(s);
-  }
-  return out;
-}
-function seatKey(coach, row, letter) {
-  return coach + '/' + row + letter;
-}
-function parseSeatLabel(label) {
-  // "C2/12A" -> {coach:"C2",row:"12",letter:"A"}
-  const m = /^([A-Z]\d+)\/(\d+)([A-Z])$/.exec(String(label));
-  if (!m) return null;
-  return { coach: m[1], row: m[2], letter: m[3] };
-}
 
 // ---- database setup ----
-let db;
-async function openDb() {
-  const SQL = await initSqlJs();
-  let existing = null;
-  if (fs.existsSync(DB_PATH)) {
-    existing = fs.readFileSync(DB_PATH);
-  }
-  db = new SQL.Database(existing);
+function createTables() {
   db.exec(`
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS stations (
       id TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL
     );
     CREATE TABLE IF NOT EXISTS services (
-      id TEXT PRIMARY KEY, railType TEXT, date TEXT, equipmentId TEXT, formation TEXT, runRevision INTEGER DEFAULT 1
+      id TEXT, railType TEXT, date TEXT, equipmentId TEXT, formation TEXT, runRevision INTEGER DEFAULT 1,
+      PRIMARY KEY (id, date)
     );
     CREATE TABLE IF NOT EXISTS service_stops (
       serviceId TEXT, stopIndex INTEGER, stationId TEXT, arr TEXT, dep TEXT,
@@ -193,85 +147,413 @@ async function openDb() {
       PRIMARY KEY (serviceId, segmentIndex)
     );
     CREATE TABLE IF NOT EXISTS seat_occupancy (
-      runId TEXT, segmentIndex INTEGER, coach TEXT, seat TEXT,
+      date TEXT, runId TEXT, segmentIndex INTEGER, coach TEXT, seat TEXT,
       holdId TEXT, expiresAt INTEGER, bookingId TEXT,
-      PRIMARY KEY (runId, segmentIndex, coach, seat)
+      PRIMARY KEY (date, runId, segmentIndex, coach, seat)
     );
     CREATE TABLE IF NOT EXISTS holds (
-      id TEXT PRIMARY KEY, ownerSession TEXT, journeyId TEXT, revision INTEGER,
-      seats TEXT, expiresAt INTEGER, createdAt INTEGER
+      id TEXT PRIMARY KEY, date TEXT, ownerSession TEXT, journeyId TEXT, revision INTEGER,
+      seats TEXT, expiresAt INTEGER, createdAt INTEGER, idempotencyKey TEXT
     );
     CREATE TABLE IF NOT EXISTS bookings (
-      id TEXT PRIMARY KEY, ownerSession TEXT, holdId TEXT, idempotencyKey TEXT,
+      id TEXT PRIMARY KEY, date TEXT, ownerSession TEXT, holdId TEXT, idempotencyKey TEXT,
       passengers TEXT, status TEXT, createdAt INTEGER, updatedAt INTEGER
     );
     CREATE TABLE IF NOT EXISTS booking_legs (
       bookingId TEXT, legIndex INTEGER, serviceId TEXT, fromStation TEXT, toStation TEXT,
-      dep TEXT, arr TEXT, coach TEXT, seat TEXT, fare INTEGER
+      dep TEXT, arr TEXT, coach TEXT, seat TEXT, fare INTEGER, platform INTEGER, zone TEXT
     );
     CREATE TABLE IF NOT EXISTS trip_state (
-      tripId TEXT PRIMARY KEY, platform INTEGER, zone TEXT, revision INTEGER DEFAULT 1
+      tripId TEXT PRIMARY KEY, platform INTEGER, previousPlatform INTEGER, zone TEXT,
+      delayMinutes INTEGER DEFAULT 0, revision INTEGER DEFAULT 1
     );
     CREATE TABLE IF NOT EXISTS alerts (
       id INTEGER PRIMARY KEY AUTOINCREMENT, tripId TEXT, type TEXT, previous TEXT, current TEXT,
-      serviceTime TEXT, createdAt INTEGER
+      serviceTime TEXT, message TEXT, createdAt INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS demo_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      clock TEXT,
+      liftClosed INTEGER DEFAULT 0,
+      connectionUnavailable INTEGER DEFAULT 0,
+      activeTripId TEXT,
+      eventSeq INTEGER DEFAULT 0,
+      processedEventIds TEXT DEFAULT '[]'
     );
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
   `);
-  // Migration for existing demo DBs: delayMinutes on trip_state.
-  try { db.exec('ALTER TABLE trip_state ADD COLUMN delayMinutes INTEGER DEFAULT 0'); } catch (_) {}
+}
+
+async function openDb() {
+  const SQL = await initSqlJs();
+  let existing = null;
+  if (fs.existsSync(DB_PATH)) {
+    existing = fs.readFileSync(DB_PATH);
+  }
+  db = new SQL.Database(existing);
+  createTables();
+
+  // Migrate legacy schema if seat_occupancy lacks `date` column
+  const cols = dbAll('PRAGMA table_info(seat_occupancy)').map((c) => c.name);
+  if (!cols.includes('date')) {
+    const tables = ['stations', 'services', 'service_stops', 'segment_fares', 'seat_occupancy', 'holds', 'bookings', 'booking_legs', 'trip_state', 'alerts', 'demo_state', 'meta'];
+    for (const t of tables) db.exec(`DROP TABLE IF EXISTS ${t}`);
+    createTables();
+  }
+
+  // Migrate booking_legs if it lacks `platform` or `zone` columns
+  const legCols = dbAll('PRAGMA table_info(booking_legs)').map((c) => c.name);
+  if (!legCols.includes('platform')) {
+    db.exec('ALTER TABLE booking_legs ADD COLUMN platform INTEGER');
+  }
+  if (!legCols.includes('zone')) {
+    db.exec('ALTER TABLE booking_legs ADD COLUMN zone TEXT');
+  }
+
   seedIfEmpty();
 }
+
 function seedIfEmpty() {
   const count = (dbGet('SELECT COUNT(*) AS c FROM services') || { c: 0 }).c;
-  if (count > 0) return;
-  const insSvc = db.prepare('INSERT INTO services (id, railType, date, equipmentId, formation, runRevision) VALUES (?,?,?,?,?,?)');
-  const insStop = db.prepare('INSERT INTO service_stops (serviceId, stopIndex, stationId, arr, dep) VALUES (?,?,?,?,?)');
-  const insFare = db.prepare('INSERT INTO segment_fares (serviceId, segmentIndex, fare) VALUES (?,?,?)');
-  const insSeat = db.prepare('INSERT OR IGNORE INTO seat_occupancy (runId, segmentIndex, coach, seat, holdId, expiresAt, bookingId) VALUES (?,?,?,?,NULL,NULL,NULL)');
+  if (count > 0) {
+    // Ensure demo_state row exists even on partially seeded DB
+    const ds = dbGet('SELECT id FROM demo_state WHERE id=1');
+    if (!ds) {
+      db.prepare('INSERT INTO demo_state (id, clock, liftClosed, connectionUnavailable, activeTripId, eventSeq, processedEventIds) VALUES (1, ?, 0, 0, NULL, 0, ?)')
+        .run([provider.getInitialClock(), '[]']);
+      saveDb();
+    }
+    return;
+  }
+
   const insStation = db.prepare('INSERT OR IGNORE INTO stations (id, name, lat, lon) VALUES (?,?,?,?)');
-  for (const s of Object.values(stations)) insStation.run([s.id, s.name, s.lat, s.lon]);
+  for (const s of provider.getStations()) insStation.run([s.id, s.name, s.lat, s.lon]);
+
+  const insSvc = db.prepare('INSERT OR IGNORE INTO services (id, railType, date, equipmentId, formation, runRevision) VALUES (?,?,?,?,?,?)');
+  const insStop = db.prepare('INSERT OR IGNORE INTO service_stops (serviceId, stopIndex, stationId, arr, dep) VALUES (?,?,?,?,?)');
+  const insFare = db.prepare('INSERT OR IGNORE INTO segment_fares (serviceId, segmentIndex, fare) VALUES (?,?,?)');
+  const insSeat = db.prepare('INSERT OR IGNORE INTO seat_occupancy (date, runId, segmentIndex, coach, seat, holdId, expiresAt, bookingId) VALUES (?,?,?,?,?,NULL,NULL,?)');
+
+  const formation = provider.getFormation();
+  const dates = provider.getDates();
   const now = Date.now();
-  for (const svc of scenario.services) {
-    insSvc.run([svc.id, svc.railType, DEMO_DATE, 'EQ-' + svc.id, JSON.stringify(scenario.formation), 1]);
+
+  for (const svc of provider.getServices()) {
     svc.stops.forEach((st, idx) => insStop.run([svc.id, idx, st.station, st.arr || null, st.dep || null]));
     svc.segmentFares.forEach((f, idx) => insFare.run([svc.id, idx, f]));
-    // seed seats: all coaches, all seats, all segments of this service
-    const numSegments = Math.max(0, svc.stops.length - 1);
-    for (let seg = 0; seg < numSegments; seg++) {
-      for (const coach of scenario.formation) {
-        for (const s of coachSeats(coach)) {
-          insSeat.run([svc.id, seg, coach, s.row + s.letter]);
+  }
+
+  for (const date of dates) {
+    for (const svc of provider.getServices()) {
+      insSvc.run([svc.id, svc.railType, date, 'EQ-' + svc.id, JSON.stringify(formation), 1]);
+      const numSegments = Math.max(0, svc.stops.length - 1);
+      for (let seg = 0; seg < numSegments; seg++) {
+        const freeSet = provider.getDeterministicFreeSeats(date, svc.id, seg);
+        for (const coach of formation) {
+          for (const s of coachSeats(coach)) {
+            const key = `${coach}/${s.label}`;
+            const bookingId = freeSet.has(key) ? null : 'seed_booked';
+            insSeat.run([date, svc.id, seg, coach, s.label, bookingId]);
+          }
         }
       }
     }
   }
-  db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?,?)').run(['demoDate', DEMO_DATE]);
-  db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?,?)').run(['clock', scenario.clock]);
-  db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?,?)').run(['createdAt', String(now)]);
+
+  db.prepare('INSERT OR REPLACE INTO demo_state (id, clock, liftClosed, connectionUnavailable, activeTripId, eventSeq, processedEventIds) VALUES (1, ?, 0, 0, NULL, 0, ?)')
+    .run([provider.getInitialClock(), '[]']);
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)').run(['demoDate', DEMO_DATE]);
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)').run(['clock', provider.getInitialClock()]);
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)').run(['createdAt', String(now)]);
   saveDb();
 }
 
-function saveDb() {
-  try {
-    fs.writeFileSync(DB_PATH, Buffer.from(db.export()));
-  } catch (e) {
-    console.warn('db save failed:', e.message);
+function getDemoState() {
+  const row = dbGet('SELECT * FROM demo_state WHERE id=1');
+  if (!row) {
+    return {
+      clock: provider.getInitialClock(),
+      liftClosed: false,
+      connectionUnavailable: false,
+      activeTripId: null,
+      eventSeq: 0,
+      processedEventIds: [],
+    };
   }
+  let processed = [];
+  try { processed = JSON.parse(row.processedEventIds || '[]'); } catch (_) {}
+  return {
+    clock: row.clock || provider.getInitialClock(),
+    liftClosed: Boolean(row.liftClosed),
+    connectionUnavailable: Boolean(row.connectionUnavailable),
+    activeTripId: row.activeTripId || null,
+    eventSeq: row.eventSeq || 0,
+    processedEventIds: processed,
+  };
+}
+
+// ---- station graph Dijkstra ----
+function computeStationRoute({ platform = 1, zone = 'D', stepFree = true, liftClosed = false, startNode = 'east' }) {
+  const map = provider.getStationMap();
+  const nodes = map.nodes || {};
+  const targetCandidate = `p${platform}${zone}`;
+  const targetNode = nodes[targetCandidate] ? targetCandidate : (nodes[`g${platform}`] ? `g${platform}` : 'concourse');
+
+  const adj = {};
+  for (const k of Object.keys(nodes)) adj[k] = [];
+  for (const [u, v, minutes, edgeStepFree] of map.edges || []) {
+    if (stepFree && !edgeStepFree) continue;
+    if (liftClosed && (u === 'lift' || v === 'lift')) continue;
+    if (adj[u]) adj[u].push({ to: v, minutes });
+    if (map.bidirectional && adj[v]) adj[v].push({ to: u, minutes });
+  }
+
+  const dist = {};
+  const prev = {};
+  const visited = new Set();
+  for (const k of Object.keys(nodes)) dist[k] = Infinity;
+  dist[startNode] = 0;
+
+  while (true) {
+    let u = null;
+    let best = Infinity;
+    for (const k of Object.keys(nodes)) {
+      if (!visited.has(k) && dist[k] < best) {
+        best = dist[k];
+        u = k;
+      }
+    }
+    if (u === null || u === targetNode) break;
+    visited.add(u);
+    for (const edge of adj[u] || []) {
+      const alt = dist[u] + edge.minutes;
+      if (alt < dist[edge.to]) {
+        dist[edge.to] = alt;
+        prev[edge.to] = u;
+      }
+    }
+  }
+
+  if (!isFinite(dist[targetNode])) {
+    return {
+      reachable: false,
+      requiresAssistance: true,
+      stepFree,
+      liftClosed,
+      startNode,
+      targetNode,
+      nodes: [],
+      totalMinutes: null,
+      coordinates: [],
+      instructions: [
+        'Step-free route is unavailable because the lift is closed. Please proceed to the Help Desk for station assistance.',
+      ],
+    };
+  }
+
+  const pathNodes = [];
+  let cur = targetNode;
+  while (cur) {
+    pathNodes.unshift(cur);
+    cur = prev[cur];
+  }
+
+  const nodeLabels = {
+    east: 'East entrance',
+    security: 'Security',
+    stairs: 'Stairs',
+    lift: 'Lift',
+    concourse: 'Concourse',
+    g1: 'Gate 1',
+    g2: 'Gate 2',
+    help: 'Help Desk',
+    water: 'Drinking Water',
+    wc: 'Toilets (WC)',
+    parking: 'Parking',
+    taxi: 'Taxi Stand',
+  };
+  const labelFor = (id) => {
+    if (nodeLabels[id]) return nodeLabels[id];
+    const m = /^p(\d+)([A-Z])$/.exec(id);
+    if (m) return `Platform ${m[1]} Zone ${m[2]}`;
+    return id;
+  };
+
+  return {
+    reachable: true,
+    requiresAssistance: false,
+    stepFree,
+    liftClosed,
+    startNode,
+    targetNode,
+    nodes: pathNodes,
+    totalMinutes: dist[targetNode],
+    coordinates: pathNodes.map((id) => ({ id, x: nodes[id][0], y: nodes[id][1], label: labelFor(id) })),
+    instructions: [
+      `${pathNodes.map(labelFor).join(' → ')} (${dist[targetNode]} min).`,
+    ],
+  };
+}
+
+// ---- first & last mile helpers ----
+function computeFirstMile({ serviceId, clockMin, mode = 'bus', stationWalkMinutes = 9, isDefaultDate = true }) {
+  const fm = provider.getFirstMile();
+  const bw = provider.getBoardingWindow(serviceId);
+  const closesMin = hhmmToMinutes(bw.closes);
+  const arriveEntranceBy = closesMin - (stationWalkMinutes || 9);
+
+  if (mode === 'station') {
+    return {
+      mode: 'station',
+      label: 'Already at Boisar station',
+      from: 'Boisar East entrance',
+      to: 'Platform',
+      fare: 0,
+      reachable: true,
+      boardingOpens: bw.opens,
+      boardingCloses: bw.closes,
+      leaveBy: bw.opens,
+    };
+  }
+
+  if (mode === 'cab') {
+    const cab = fm.cab;
+    const leaveHomeMin = arriveEntranceBy - cab.driveMinutes - cab.pickupMinutes;
+    return {
+      mode: 'cab',
+      name: 'Cab to East entrance',
+      from: fm.from,
+      to: fm.to,
+      fare: cab.estimatedFare,
+      estimatedFare: cab.estimatedFare,
+      pickupMinutes: cab.pickupMinutes,
+      driveMinutes: cab.driveMinutes,
+      leaveBy: minutesToHhmm(leaveHomeMin),
+      arriveEntrance: minutesToHhmm(arriveEntranceBy),
+      boardingOpens: bw.opens,
+      boardingCloses: bw.closes,
+      reachable: !isDefaultDate || leaveHomeMin >= clockMin,
+    };
+  }
+
+  // default: bus (Local B1)
+  const bus = fm.bus;
+  const candidates = bus.departArrive.filter(([dep, arr]) => {
+    const d = hhmmToMinutes(dep);
+    const a = hhmmToMinutes(arr);
+    if (isDefaultDate && d < clockMin) return false;
+    return a <= arriveEntranceBy;
+  });
+
+  if (candidates.length === 0) {
+    return {
+      mode: 'bus',
+      name: bus.name,
+      from: fm.from,
+      to: fm.to,
+      fare: bus.fare,
+      walkMinutes: bus.walkMinutes,
+      bufferMinutes: bus.bufferMinutes,
+      boardingOpens: bw.opens,
+      boardingCloses: bw.closes,
+      reachable: false,
+      reason: `No ${bus.name} bus reaches East entrance before ${minutesToHhmm(arriveEntranceBy)} (cutoff ${bw.closes}).`,
+    };
+  }
+
+  const chosen = candidates[candidates.length - 1];
+  const leaveByMin = hhmmToMinutes(chosen[0]) - bus.walkMinutes - bus.bufferMinutes;
+  return {
+    mode: 'bus',
+    name: bus.name,
+    from: fm.from,
+    to: fm.to,
+    fare: bus.fare,
+    walkMinutes: bus.walkMinutes,
+    bufferMinutes: bus.bufferMinutes,
+    busDep: chosen[0],
+    busArr: chosen[1],
+    leaveBy: minutesToHhmm(leaveByMin),
+    boardingOpens: bw.opens,
+    boardingCloses: bw.closes,
+    reachable: true,
+  };
+}
+
+function computeLastMile({ arrMin, delayMinutes = 0, mode = 'bus' }) {
+  const lm = provider.getLastMile();
+  const effectiveArrMin = arrMin + delayMinutes;
+  const readyAtBayMin = effectiveArrMin + lm.exitWalkMinutes;
+
+  if (mode === 'none') {
+    return {
+      mode: 'none',
+      label: 'Station arrival only',
+      from: lm.from,
+      to: lm.from,
+      fare: 0,
+      exitWalkMinutes: lm.exitWalkMinutes,
+      readyAtBay: minutesToHhmm(readyAtBayMin),
+      homeArrival: minutesToHhmm(effectiveArrMin),
+    };
+  }
+
+  if (mode === 'cab') {
+    const cab = lm.cab;
+    const homeArrivalMin = readyAtBayMin + cab.pickupMinutes + cab.driveMinutes;
+    return {
+      mode: 'cab',
+      name: 'Cab from Exit 2, Bay B',
+      from: lm.from,
+      to: lm.to,
+      fare: cab.estimatedFare,
+      estimatedFare: cab.estimatedFare,
+      pickupMinutes: cab.pickupMinutes,
+      driveMinutes: cab.driveMinutes,
+      exitWalkMinutes: lm.exitWalkMinutes,
+      readyAtBay: minutesToHhmm(readyAtBayMin),
+      homeArrival: minutesToHhmm(homeArrivalMin),
+      externalUrl: cab.externalUrl,
+      pickupPoint: lm.from,
+    };
+  }
+
+  // bus (Local A2)
+  const bus = lm.bus;
+  const nextDep = bus.departures.find((d) => hhmmToMinutes(d) >= readyAtBayMin) || null;
+  const missed = bus.departures.filter((d) => {
+    const m = hhmmToMinutes(d);
+    return m >= arrMin && m < readyAtBayMin;
+  });
+  const homeArrival = nextDep
+    ? minutesToHhmm(hhmmToMinutes(nextDep) + bus.rideMinutes + bus.walkHomeMinutes)
+    : null;
+
+  return {
+    mode: 'bus',
+    name: bus.name,
+    from: lm.from,
+    to: lm.to,
+    fare: bus.fare,
+    exitWalkMinutes: lm.exitWalkMinutes,
+    readyAtBay: minutesToHhmm(readyAtBayMin),
+    nextDeparture: nextDep,
+    missedDepartures: missed,
+    rideMinutes: bus.rideMinutes,
+    walkHomeMinutes: bus.walkHomeMinutes,
+    homeArrival,
+    cabAlternative: {
+      estimatedFare: lm.cab.estimatedFare,
+      pickupMinutes: lm.cab.pickupMinutes,
+      driveMinutes: lm.cab.driveMinutes,
+      externalUrl: lm.cab.externalUrl,
+      pickupPoint: lm.from,
+    },
+  };
 }
 
 // ---- search ----
-function minutesDiff(later, earlier) {
-  // later/earlier are HH:MM; handles next-day wrap by assuming later >= earlier within a journey day
-  let l = hhmmToMinutes(later);
-  let e = hhmmToMinutes(earlier);
-  if (l === null || e === null) return null;
-  if (l < e) l += 1440; // next day
-  return l - e;
-}
 function journeyDurationMin(legs) {
-  // from first dep to last arr
-  let total = 0;
   let start = null, end = null;
   for (const leg of legs) {
     const d = hhmmToMinutes(leg.dep);
@@ -284,145 +566,374 @@ function journeyDurationMin(legs) {
   return end - start;
 }
 
-function freeSeatCount(runId, segmentIndex, now) {
+function freeSeatCount(date, runId, segmentIndex, now) {
   const row = dbGet(
-    'SELECT COUNT(*) AS c FROM seat_occupancy WHERE runId=? AND segmentIndex=? AND bookingId IS NULL AND (holdId IS NULL OR expiresAt IS NULL OR expiresAt <= ?)',
-    [runId, segmentIndex, now]
+    'SELECT COUNT(*) AS c FROM seat_occupancy WHERE date=? AND runId=? AND segmentIndex=? AND bookingId IS NULL AND (holdId IS NULL OR expiresAt IS NULL OR expiresAt <= ?)',
+    [date, runId, segmentIndex, now]
   );
   return (row && row.c) || 0;
 }
 
-function searchJourneys({ from, to, mode, party = 1, budgetCap, budgetTarget, stepFree, sort = 'time' }) {
-  if (from === to) return [];
-  const minInterchange = scenario.minimumInterchangeMinutes;
-  const direct = [];
-  const connections = [];
-  const railOk = (rt) => mode === 'both' || rt === mode;
+function searchJourneys({
+  date = DEMO_DATE,
+  from,
+  to,
+  mode = 'bullet',
+  party = 1,
+  budget = null,
+  budgetTarget = null,
+  budgetMode = null,
+  budgetScope = 'rail',
+  firstMile = 'bus',
+  lastMile = 'bus',
+  stepFree = false,
+  sort = 'time',
+}) {
+  if (from === to) return { journeys: [], excluded: [] };
+  const minInterchange = provider.getMinimumInterchangeMinutes();
+  const normalizedMode = mode === 'both' ? 'all' : mode;
+  const railOk = (rt) => normalizedMode === 'all' || rt === normalizedMode;
+
+  const demoState = getDemoState();
+  const isDefaultDate = date === DEMO_DATE;
+  const clockMin = isDefaultDate ? hhmmToMinutes(demoState.clock) : 0;
+  const stationRoute = computeStationRoute({
+    platform: provider.getInitialPlatform(),
+    zone: 'D',
+    stepFree,
+    liftClosed: demoState.liftClosed,
+  });
+  const stationWalkMin = stationRoute.reachable ? stationRoute.totalMinutes : 9;
+
+  const candidates = [];
+  const excluded = [];
 
   for (const e of EDGES) {
     if (e.from !== from) continue;
     if (!railOk(e.railType)) continue;
     if (e.to === to) {
-      direct.push({ legs: [e] });
+      candidates.push({ legs: [e] });
     } else {
       for (const e2 of EDGES) {
         if (e2.from !== e.to) continue;
         if (e2.to !== to) continue;
         if (e2.serviceId === e.serviceId) continue;
         if (!railOk(e2.railType)) continue;
-        // Same-day timetable: an interchange must arrive before it departs.
         const ic = e2.depMin - e.arrMin;
-        if (ic === null || ic < minInterchange) continue;
-        connections.push({ legs: [e, e2], interchange: ic });
+        if (ic < minInterchange) {
+          if (ic >= -120) {
+            excluded.push({
+              journeyId: `${e.serviceId}->${e2.serviceId}`,
+              services: [e.serviceId, e2.serviceId],
+              reason: 'impossible_transfer',
+              detail: ic < 0
+                ? `${e2.serviceId} departs ${e2.dep} before ${e.serviceId} arrives ${e.arr} at ${provider.getStation(e.to).name}.`
+                : `Only ${ic} min at ${provider.getStation(e.to).name} (minimum ${minInterchange} min required).`,
+            });
+          }
+          continue;
+        }
+        candidates.push({ legs: [e, e2], interchange: ic });
       }
     }
   }
 
   const now = Date.now();
-  const all = [...direct, ...connections].map((j) => {
-    const fare = j.legs.reduce((s, l) => s + l.fare, 0);
-    const dur = journeyDurationMin(j.legs);
-    const changes = j.legs.length - 1;
-    const walking = changes * 6; // indicative walk minutes between platforms
-    // Whole-party confirmed capacity: sellable only if every segment of every
-    // leg has at least `party` seats free (no booking, no active hold).
+  const enriched = [];
+
+  for (const j of candidates) {
+    const journeyId = j.legs.map((l) => l.serviceId).join('->');
+    const firstLeg = j.legs[0];
+    const lastLeg = j.legs[j.legs.length - 1];
+
+    // Departed check on defaultDate using demo clock
+    if (isDefaultDate && firstLeg.depMin <= clockMin) {
+      excluded.push({
+        journeyId,
+        services: j.legs.map((l) => l.serviceId),
+        reason: 'departed',
+        detail: `Departed at ${firstLeg.dep} (clock is ${demoState.clock}).`,
+      });
+      continue;
+    }
+
+    // Whole-party confirmed capacity
     let capacity = Infinity;
     for (const leg of j.legs) {
       for (let seg = leg.segmentStart; seg <= leg.segmentEnd; seg++) {
-        capacity = Math.min(capacity, freeSeatCount(leg.serviceId, seg, now));
+        capacity = Math.min(capacity, freeSeatCount(date, leg.serviceId, seg, now));
       }
     }
-    return { ...j, fare, duration: dur, changes, walking, capacity };
-  });
-
-  // hard constraints
-  let filtered = all.filter((j) => {
-    if (budgetCap != null && j.fare > budgetCap) return false;
-    if (party > (j.capacity || 0)) return false; // never sell a missing leg
-    return true;
-  });
-
-  // soft budget target: mark journeys over the target as "worthwhile exceptions"
-  // with exact extra cost and time saved vs the cheapest within-budget option.
-  if (budgetTarget != null) {
-    const withinBudget = filtered.filter((j) => j.fare <= budgetTarget);
-    const bestWithin = withinBudget.reduce((best, j) => (j.fare < best.fare ? j : best), withinBudget[0]);
-    if (bestWithin) {
-      const bestArrMin = hhmmToMinutes(bestWithin.legs[bestWithin.legs.length - 1].arr);
-      for (const j of filtered) {
-        if (j.fare > budgetTarget) {
-          const jArrMin = hhmmToMinutes(j.legs[j.legs.length - 1].arr);
-          j.exception = {
-            extraCost: j.fare - budgetTarget,
-            timeSaved: Math.max(0, bestArrMin - jArrMin),
-            bestWithinFare: bestWithin.fare,
-            bestWithinArr: bestWithin.legs[bestWithin.legs.length - 1].arr,
-            journeyArr: j.legs[j.legs.length - 1].arr,
-          };
-        }
-      }
+    if (party > (capacity || 0)) {
+      excluded.push({
+        journeyId,
+        services: j.legs.map((l) => l.serviceId),
+        reason: 'sold_out',
+        detail: capacity === 0 ? `Sold out on ${date}.` : `Only ${capacity} seat(s) free for party of ${party}.`,
+      });
+      continue;
     }
+
+    const railFare = j.legs.reduce((s, l) => s + l.fare, 0);
+    const dur = journeyDurationMin(j.legs);
+    const changes = j.legs.length - 1;
+    const walking = changes * 6;
+    const stairsCount = stepFree ? 0 : changes + 1;
+    const waitMinutes = j.interchange || 0;
+
+    const firstMileOption = computeFirstMile({
+      serviceId: firstLeg.serviceId,
+      clockMin,
+      mode: firstMile,
+      stationWalkMinutes: stationWalkMin,
+      isDefaultDate,
+    });
+    const lastMileOption = computeLastMile({
+      arrMin: lastLeg.arrMin,
+      delayMinutes: 0,
+      mode: lastMile,
+    });
+
+    const externalFareEstimate = (firstMileOption.fare || 0) + (lastMileOption.fare || 0);
+    const doorTotal = railFare + externalFareEstimate;
+
+    enriched.push({
+      ...j,
+      journeyId,
+      date,
+      fare: railFare, // backwards-compat alias
+      railFare,
+      externalFareEstimate,
+      doorTotal,
+      duration: dur,
+      arrMin: lastLeg.arrMin,
+      depMin: firstLeg.depMin,
+      changes,
+      walking,
+      capacity,
+      firstMileOption,
+      lastMileOption,
+      effortBreakdown: {
+        changes,
+        stairsCount,
+        walkingMinutes: walking,
+        waitMinutes,
+      },
+      explain: buildExplain(j),
+    });
   }
 
-  // sort
-  if (sort === 'price') filtered.sort((a, b) => a.fare - b.fare || a.duration - b.duration);
-  else if (sort === 'effort') filtered.sort((a, b) => a.changes - b.changes || a.duration - b.duration);
-  else filtered.sort((a, b) => a.duration - b.duration || a.fare - b.fare);
+  // Resolve budget mode: legacy budgetTarget => soft; budget without budgetMode => strict
+  let effectiveBudget = budget != null ? budget : budgetTarget;
+  let effectiveBudgetMode = budgetMode;
+  if (!effectiveBudgetMode) {
+    effectiveBudgetMode = budgetTarget != null && budget == null ? 'soft' : 'strict';
+  }
 
-  // inventory: check required seats available for party (use first seat choice later; here just mark feasible)
-  // Attach price explanation
+  let filtered = enriched;
+  if (effectiveBudget != null && effectiveBudgetMode === 'strict') {
+    filtered = enriched.filter((j) => {
+      const cost = budgetScope === 'door' ? j.doorTotal : j.railFare;
+      if (cost > effectiveBudget) {
+        excluded.push({
+          journeyId: j.journeyId,
+          services: j.legs.map((l) => l.serviceId),
+          reason: 'over_budget',
+          detail: `${budgetScope === 'door' ? 'Door total' : 'Rail fare'} ₹${cost} exceeds ₹${effectiveBudget} cap.`,
+        });
+        return false;
+      }
+      return true;
+    });
+  }
+
+  // Collapse dominated duplicates:
+  // If A and B have identical or worse coverage and A is <= B on (arrMin, doorTotal, changes, duration),
+  // collapse B when it shares the same destination arrival or same primary service.
+  const nonDominated = [];
   for (const j of filtered) {
-    j.explain = buildExplain(j);
+    const dominator = filtered.find((other) => {
+      if (other === j) return false;
+      const sameArrOrEarlier = other.arrMin <= j.arrMin;
+      const cheaperOrSame = other.doorTotal <= j.doorTotal && other.railFare <= j.railFare;
+      const fewerOrSameChanges = other.changes <= j.changes;
+      const shorterOrSame = other.duration <= j.duration;
+      const strictlyBetter =
+        other.arrMin < j.arrMin ||
+        other.doorTotal < j.doorTotal ||
+        other.changes < j.changes ||
+        other.duration < j.duration;
+      const sameLastService = other.legs[other.legs.length - 1].serviceId === j.legs[j.legs.length - 1].serviceId;
+      return sameArrOrEarlier && cheaperOrSame && fewerOrSameChanges && shorterOrSame && strictlyBetter && sameLastService;
+    });
+    if (dominator) {
+      excluded.push({
+        journeyId: j.journeyId,
+        services: j.legs.map((l) => l.serviceId),
+        reason: 'dominated',
+        detail: `Dominated by ${dominator.journeyId} (arrives ${dominator.legs[dominator.legs.length - 1].arr}, ₹${dominator.railFare} rail).`,
+      });
+    } else {
+      nonDominated.push(j);
+    }
   }
-  return filtered;
+  filtered = nonDominated;
+
+  // Soft budget exception calculation
+  if (effectiveBudget != null && effectiveBudgetMode === 'soft') {
+    const costOf = (j) => (budgetScope === 'door' ? j.doorTotal : j.railFare);
+    const withinBudget = filtered.filter((j) => costOf(j) <= effectiveBudget);
+    const bestWithin = withinBudget.reduce(
+      (best, j) => (!best || costOf(j) < costOf(best) ? j : best),
+      null
+    );
+    for (const j of filtered) {
+      const cost = costOf(j);
+      if (cost > effectiveBudget) {
+        const jArrMin = j.arrMin;
+        const bestArrMin = bestWithin ? bestWithin.arrMin : jArrMin;
+        const exc = {
+          extraCost: cost - effectiveBudget,
+          timeSaved: bestWithin ? Math.max(0, bestArrMin - jArrMin) : 0,
+          scope: budgetScope,
+          bestWithinFare: bestWithin ? costOf(bestWithin) : null,
+          bestWithinArr: bestWithin ? bestWithin.legs[bestWithin.legs.length - 1].arr : null,
+          journeyArr: j.legs[j.legs.length - 1].arr,
+        };
+        j.exception = exc;
+        j.budgetException = exc;
+      }
+    }
+  }
+
+  // Sort
+  if (sort === 'cheapest' || sort === 'price') {
+    filtered.sort((a, b) => a.doorTotal - b.doorTotal || a.arrMin - b.arrMin);
+  } else if (sort === 'effort') {
+    filtered.sort(
+      (a, b) =>
+        a.effortBreakdown.changes - b.effortBreakdown.changes ||
+        a.effortBreakdown.stairsCount - b.effortBreakdown.stairsCount ||
+        a.effortBreakdown.walkingMinutes - b.effortBreakdown.walkingMinutes ||
+        a.effortBreakdown.waitMinutes - b.effortBreakdown.waitMinutes ||
+        a.arrMin - b.arrMin
+    );
+  } else {
+    // 'fastest' or 'time'
+    filtered.sort((a, b) => a.arrMin - b.arrMin || a.doorTotal - b.doorTotal);
+  }
+
+  // Cap at 4 results
+  const capped = filtered.slice(0, 4);
+
+  // Add decidingDifference
+  const minDoor = capped.reduce((m, j) => Math.min(m, j.doorTotal), Infinity);
+  const minArr = capped.reduce((m, j) => Math.min(m, j.arrMin), Infinity);
+  for (const j of capped) {
+    const arrStr = j.legs[j.legs.length - 1].arr;
+    const notes = [];
+    if (j.arrMin === minArr) notes.push(`Earliest arrival (${arrStr})`);
+    else notes.push(`Arrives ${j.arrMin - minArr} min later (${arrStr})`);
+    if (j.doorTotal === minDoor) notes.push(`Lowest door total (₹${j.doorTotal})`);
+    else notes.push(`+₹${j.doorTotal - minDoor} door vs lowest`);
+    notes.push(j.changes === 0 ? 'Direct' : `${j.changes} change (${j.interchange} min)`);
+    j.decidingDifference = notes.join(' · ');
+  }
+
+  return { journeys: capped, excluded };
 }
+
 function buildExplain(j) {
   const parts = [];
   for (const leg of j.legs) {
-    const svc = servicesById[leg.serviceId];
-    parts.push(leg.serviceId + ' ' + (leg.railType === 'bullet' ? 'Bullet' : 'Regular') +
-      ' ' + stations[leg.from].name + '→' + stations[leg.to].name +
-      ' ' + leg.dep + '–' + leg.arr + ' ₹' + leg.fare);
+    parts.push(
+      leg.serviceId +
+        ' ' +
+        (leg.railType === 'bullet' ? 'Bullet' : 'Regular') +
+        ' ' +
+        provider.getStation(leg.from).name +
+        '→' +
+        provider.getStation(leg.to).name +
+        ' ' +
+        leg.dep +
+        '–' +
+        leg.arr +
+        ' ₹' +
+        leg.fare
+    );
   }
   return parts.join(' · ');
 }
 
-// ---- express app ----
+// ---- Express app ----
 const app = express();
 app.use(cors());
 app.use(express.json());
 
 // health
-app.get('/api/health', (req, res) => res.json({ ok: true, demoDate: DEMO_DATE, clock: scenario.clock }));
+app.get('/api/health', (req, res) => {
+  const ds = getDemoState();
+  res.json({ ok: true, demoDate: DEMO_DATE, clock: ds.clock });
+});
 
 // scenario / reference data
-app.get('/api/scenario', (req, res) => res.json(scenario));
-app.get('/api/stations', (req, res) => res.json(Object.values(stations)));
+app.get('/api/scenario', (req, res) => res.json(provider.getScenario()));
+app.get('/api/stations', (req, res) => res.json(provider.getStations()));
 
 // search
 app.get('/api/search', (req, res) => {
   try {
-    const { from, to, mode = 'bullet', party, budget, budgetTarget, stepFree, sort } = req.query;
+    const {
+      date = DEMO_DATE,
+      from,
+      to,
+      mode = 'bullet',
+      party,
+      budget,
+      budgetTarget,
+      budgetMode,
+      budgetScope = 'rail',
+      firstMile = 'bus',
+      lastMile = 'bus',
+      stepFree,
+      sort = 'time',
+    } = req.query;
     if (!from || !to) return res.status(400).json({ error: 'from and to required' });
-    const results = searchJourneys({
-      from, to, mode, party: parseInt(party || '1', 10),
-      budgetCap: budget != null ? parseInt(budget, 10) : null,
-      budgetTarget: budgetTarget != null ? parseInt(budgetTarget, 10) : null,
+    const { journeys, excluded } = searchJourneys({
+      date,
+      from,
+      to,
+      mode,
+      party: parseInt(party || '1', 10),
+      budget: budget != null && budget !== '' ? parseInt(budget, 10) : null,
+      budgetTarget: budgetTarget != null && budgetTarget !== '' ? parseInt(budgetTarget, 10) : null,
+      budgetMode: budgetMode || null,
+      budgetScope,
+      firstMile,
+      lastMile,
       stepFree: stepFree === 'true',
       sort,
     });
-    res.json({ from, to, date: DEMO_DATE, mode, count: results.length, journeys: results });
+    res.json({
+      from,
+      to,
+      date,
+      mode,
+      count: journeys.length,
+      journeys,
+      excluded,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// seats for a run
+// seats for a run (checks BOTH bookings AND active unexpired holds)
 app.get('/api/runs/:id/seats', (req, res) => {
   try {
     const { id } = req.params;
-    const { from, to } = req.query;
-    const svc = servicesById[id];
+    const { from, to, date = DEMO_DATE } = req.query;
+    const svc = provider.getService(id);
     if (!svc) return res.status(404).json({ error: 'unknown run' });
     const stops = svc.stops;
     const fromIdx = stops.findIndex((s) => s.station === from);
@@ -432,24 +943,41 @@ app.get('/api/runs/:id/seats', (req, res) => {
     }
     const segments = [];
     for (let seg = fromIdx; seg < toIdx; seg++) segments.push(seg);
-    const formationList = scenario.formation;
+    const formationList = provider.getFormation();
+    const seatLayout = provider.getSeatLayout();
+    const now = Date.now();
     const availability = [];
     for (const coach of formationList) {
-      const coachSeats = [];
+      const coachSeatList = [];
       for (const row of seatLayout.rows) {
         for (const letter of seatLayout.letters) {
           const label = row + letter;
           let free = true;
           for (const seg of segments) {
-            const occ = dbGet('SELECT bookingId FROM seat_occupancy WHERE runId=? AND segmentIndex=? AND coach=? AND seat=?', [id, seg, coach, label]);
-            if (occ && occ.bookingId) { free = false; break; }
+            const occ = dbGet(
+              'SELECT bookingId, holdId, expiresAt FROM seat_occupancy WHERE date=? AND runId=? AND segmentIndex=? AND coach=? AND seat=?',
+              [date, id, seg, coach, label]
+            );
+            const takenByBooking = occ && occ.bookingId;
+            const takenByHold = occ && occ.holdId && occ.expiresAt && now < occ.expiresAt;
+            if (takenByBooking || takenByHold) {
+              free = false;
+              break;
+            }
           }
-          coachSeats.push({ label, row, letter, free, coach, window: seatLayout.windows.includes(letter) });
+          coachSeatList.push({
+            label,
+            row,
+            letter,
+            free,
+            coach,
+            window: seatLayout.windows.includes(letter),
+          });
         }
       }
-      availability.push({ coach, seats: coachSeats });
+      availability.push({ coach, seats: coachSeatList });
     }
-    res.json({ runId: id, from, to, segments, formation: formationList, seatLayout, availability });
+    res.json({ runId: id, date, from, to, segments, formation: formationList, seatLayout, availability });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -458,30 +986,57 @@ app.get('/api/runs/:id/seats', (req, res) => {
 // create a hold
 app.post('/api/holds', (req, res) => {
   try {
-    const { journeyId, revision, seats, ownerSession, ttlMinutes = 10 } = req.body;
-    if (!journeyId || !seats || !ownerSession) return res.status(400).json({ error: 'journeyId, seats, ownerSession required' });
+    const { journeyId, revision, seats, ownerSession, ttlMinutes = 10, date = DEMO_DATE } = req.body;
+    if (!journeyId || !seats || !ownerSession) {
+      return res.status(400).json({ error: 'journeyId, seats, ownerSession required' });
+    }
     const idempotencyKey = req.body.idempotencyKey || crypto.randomBytes(16).toString('hex');
-    const holdId = 'hold_' + crypto.randomBytes(8).toString('hex');
     const now = Date.now();
+
+    if (req.body.idempotencyKey) {
+      const existingHold = dbGet('SELECT * FROM holds WHERE idempotencyKey=? AND ownerSession=?', [
+        idempotencyKey,
+        ownerSession,
+      ]);
+      if (existingHold && existingHold.expiresAt > now) {
+        return res.json({
+          holdId: existingHold.id,
+          expiresAt: existingHold.expiresAt,
+          ttlMinutes,
+          idempotencyKey,
+          date: existingHold.date || date,
+          retried: true,
+        });
+      }
+    }
+
+    const holdId = 'hold_' + crypto.randomBytes(8).toString('hex');
     const expiresAt = now + ttlMinutes * 60000;
 
     let success = true;
     let holdErr = '';
     try {
       transaction(() => {
-        // check each seat is still free on all its segments (taken by booking or by an active hold)
         for (const s of seats) {
-          const occ = dbGet('SELECT bookingId, holdId, expiresAt FROM seat_occupancy WHERE runId=? AND segmentIndex=? AND coach=? AND seat=?', [s.serviceId, s.segmentIndex, s.coach, s.seat]);
-          const takenByBooking = occ && occ.bookingId;
-          const takenByHold = occ && occ.holdId && occ.expiresAt && now < occ.expiresAt;
-          if (takenByBooking || takenByHold) throw new Error('conflict: ' + s.serviceId + ' ' + s.coach + '/' + s.seat);
+          const occ = dbGet(
+            'SELECT bookingId, holdId, expiresAt FROM seat_occupancy WHERE date=? AND runId=? AND segmentIndex=? AND coach=? AND seat=?',
+            [date, s.serviceId, s.segmentIndex, s.coach, s.seat]
+          );
+          if (!occ) throw new Error('unknown seat: ' + s.serviceId + ' ' + s.coach + '/' + s.seat);
+          const takenByBooking = occ.bookingId;
+          const takenByHold = occ.holdId && occ.expiresAt && now < occ.expiresAt;
+          if (takenByBooking || takenByHold) {
+            throw new Error('conflict: ' + s.serviceId + ' ' + s.coach + '/' + s.seat);
+          }
         }
         for (const s of seats) {
-          db.prepare('UPDATE seat_occupancy SET holdId=?, expiresAt=?, bookingId=NULL WHERE runId=? AND segmentIndex=? AND coach=? AND seat=?')
-            .run([holdId, expiresAt, s.serviceId, s.segmentIndex, s.coach, s.seat]);
+          db.prepare(
+            'UPDATE seat_occupancy SET holdId=?, expiresAt=?, bookingId=NULL WHERE date=? AND runId=? AND segmentIndex=? AND coach=? AND seat=?'
+          ).run([holdId, expiresAt, date, s.serviceId, s.segmentIndex, s.coach, s.seat]);
         }
-        db.prepare('INSERT OR REPLACE INTO holds (id, ownerSession, journeyId, revision, seats, expiresAt, createdAt) VALUES (?,?,?,?,?,?,?)')
-          .run([holdId, ownerSession, journeyId, revision, JSON.stringify(seats), expiresAt, now]);
+        db.prepare(
+          'INSERT OR REPLACE INTO holds (id, date, ownerSession, journeyId, revision, seats, expiresAt, createdAt, idempotencyKey) VALUES (?,?,?,?,?,?,?,?,?)'
+        ).run([holdId, date, ownerSession, journeyId, revision, JSON.stringify(seats), expiresAt, now, idempotencyKey]);
         return true;
       });
     } catch (err) {
@@ -492,18 +1047,37 @@ app.post('/api/holds', (req, res) => {
       return res.status(409).json({ error: holdErr || 'some seats were taken; refresh availability' });
     }
     saveDb();
-    res.json({ holdId, expiresAt, ttlMinutes, idempotencyKey });
+    res.json({ holdId, expiresAt, ttlMinutes, idempotencyKey, date });
   } catch (err) {
     res.status(409).json({ error: err.message || 'hold failed' });
   }
 });
 
+function releaseHoldSeatsInTx(holdId) {
+  const hold = dbGet('SELECT * FROM holds WHERE id=?', [holdId]);
+  if (!hold) return;
+  const date = hold.date || DEMO_DATE;
+  const seats = JSON.parse(hold.seats);
+  for (const s of seats) {
+    db.prepare(
+      'UPDATE seat_occupancy SET holdId=NULL, expiresAt=NULL WHERE date=? AND runId=? AND segmentIndex=? AND coach=? AND seat=? AND holdId=?'
+    ).run([date, s.serviceId, s.segmentIndex, s.coach, s.seat, holdId]);
+  }
+  db.prepare('DELETE FROM holds WHERE id=?').run([holdId]);
+}
+
+function releaseHoldSeats(holdId) {
+  releaseHoldSeatsInTx(holdId);
+  saveDb();
+}
+
 // confirm booking
 app.post('/api/bookings', (req, res) => {
   try {
     const { holdId, ownerSession, passengers, idempotencyKey } = req.body;
-    if (!holdId || !ownerSession || !passengers || !idempotencyKey)
+    if (!holdId || !ownerSession || !passengers || !idempotencyKey) {
       return res.status(400).json({ error: 'holdId, ownerSession, passengers, idempotencyKey required' });
+    }
 
     const existing = dbGet('SELECT * FROM bookings WHERE idempotencyKey=?', [idempotencyKey]);
     if (existing) {
@@ -515,38 +1089,76 @@ app.post('/api/bookings', (req, res) => {
       transaction(() => {
         const hold = dbGet('SELECT * FROM holds WHERE id=? AND ownerSession=?', [holdId, ownerSession]);
         if (!hold) throw new Error('hold not found for this session');
+        const holdDate = hold.date || DEMO_DATE;
         const now = Date.now();
         if (now > hold.expiresAt) {
-          releaseHoldSeats(hold.id);
+          releaseHoldSeatsInTx(hold.id);
           throw new Error('hold expired');
         }
         const seats = JSON.parse(hold.seats);
+        // Revalidate every seat is still held by this holdId
+        for (const s of seats) {
+          const occ = dbGet(
+            'SELECT holdId, bookingId FROM seat_occupancy WHERE date=? AND runId=? AND segmentIndex=? AND coach=? AND seat=?',
+            [holdDate, s.serviceId, s.segmentIndex, s.coach, s.seat]
+          );
+          if (!occ || occ.bookingId || occ.holdId !== holdId) {
+            throw new Error('conflict: seat no longer held ' + s.serviceId + ' ' + s.coach + '/' + s.seat);
+          }
+        }
+
         bookingId = 'bk_' + crypto.randomBytes(8).toString('hex');
-        db.prepare('INSERT INTO bookings (id, ownerSession, holdId, idempotencyKey, passengers, status, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?)')
-          .run([bookingId, ownerSession, holdId, idempotencyKey, JSON.stringify(passengers), 'booked', now, now]);
-        // Server-priced fare: segment fare from the fare table; client-supplied fare is ignored.
+        db.prepare(
+          'INSERT INTO bookings (id, date, ownerSession, holdId, idempotencyKey, passengers, status, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?)'
+        ).run([bookingId, holdDate, ownerSession, holdId, idempotencyKey, JSON.stringify(passengers), 'booked', now, now]);
+
         const segFare = (serviceId, segmentIndex) => {
-          const row = dbGet('SELECT fare FROM segment_fares WHERE serviceId=? AND segmentIndex=?', [serviceId, segmentIndex]);
+          const row = dbGet('SELECT fare FROM segment_fares WHERE serviceId=? AND segmentIndex=?', [
+            serviceId,
+            segmentIndex,
+          ]);
           return (row && row.fare) || 0;
         };
+
         for (const s of seats) {
-          db.prepare('UPDATE seat_occupancy SET holdId=NULL, bookingId=?, expiresAt=NULL WHERE runId=? AND segmentIndex=? AND coach=? AND seat=? AND holdId=?')
-            .run([bookingId, s.serviceId, s.segmentIndex, s.coach, s.seat, holdId]);
+          db.prepare(
+            'UPDATE seat_occupancy SET holdId=NULL, bookingId=?, expiresAt=NULL WHERE date=? AND runId=? AND segmentIndex=? AND coach=? AND seat=? AND holdId=?'
+          ).run([bookingId, holdDate, s.serviceId, s.segmentIndex, s.coach, s.seat, holdId]);
         }
         db.prepare('DELETE FROM holds WHERE id=?').run([holdId]);
+
+        const initPlatform = provider.getInitialPlatform();
         let li = 0;
         for (const s of seats) {
-          db.prepare('INSERT INTO booking_legs (bookingId, legIndex, serviceId, fromStation, toStation, dep, arr, coach, seat, fare) VALUES (?,?,?,?,?,?,?,?,?,?)')
-            .run([bookingId, li++, s.serviceId, s.from, s.to, s.dep, s.arr, s.coach, s.seat, segFare(s.serviceId, s.segmentIndex)]);
+          const legZone = defaultZoneForService(s.serviceId, s.coach);
+          db.prepare(
+            'INSERT INTO booking_legs (bookingId, legIndex, serviceId, fromStation, toStation, dep, arr, coach, seat, fare, platform, zone) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
+          ).run([
+            bookingId,
+            li++,
+            s.serviceId,
+            s.from,
+            s.to,
+            s.dep,
+            s.arr,
+            s.coach,
+            s.seat,
+            segFare(s.serviceId, s.segmentIndex),
+            initPlatform,
+            legZone,
+          ]);
         }
-        // initial live trip state (platform/zone). zone derived from the booked coach + platform order.
+
         const first = seats[0] || {};
         const initZone = defaultZoneForService(first.serviceId, first.coach);
-        db.prepare('INSERT OR REPLACE INTO trip_state (tripId, platform, zone, delayMinutes, revision) VALUES (?,?,?,0,1)')
-          .run([bookingId, scenario.initialPlatform, initZone]);
+        db.prepare(
+          'INSERT OR REPLACE INTO trip_state (tripId, platform, previousPlatform, zone, delayMinutes, revision) VALUES (?,?,NULL,?,0,1)'
+        ).run([bookingId, initPlatform, initZone]);
+        db.prepare('UPDATE demo_state SET activeTripId=? WHERE id=1').run([bookingId]);
         return bookingId;
       });
     } catch (err) {
+      saveDb();
       return res.status(409).json({ error: err && err.message ? err.message : 'booking failed' });
     }
     saveDb();
@@ -556,19 +1168,7 @@ app.post('/api/bookings', (req, res) => {
   }
 });
 
-function releaseHoldSeats(holdId) {
-  const hold = dbGet('SELECT * FROM holds WHERE id=?', [holdId]);
-  if (!hold) return;
-  const seats = JSON.parse(hold.seats);
-  for (const s of seats) {
-    db.prepare('UPDATE seat_occupancy SET holdId=NULL, expiresAt=NULL WHERE runId=? AND segmentIndex=? AND coach=? AND seat=? AND holdId=?')
-      .run([s.serviceId, s.segmentIndex, s.coach, s.seat, holdId]);
-  }
-  db.prepare('DELETE FROM holds WHERE id=?').run([holdId]);
-  saveDb();
-}
-
-// release expired holds (call periodically)
+// release expired holds
 app.post('/api/admin/release-expired-holds', (req, res) => {
   const now = Date.now();
   const expired = dbAll('SELECT id FROM holds WHERE expiresAt < ?', [now]);
@@ -577,20 +1177,166 @@ app.post('/api/admin/release-expired-holds', (req, res) => {
   res.json({ released: expired.length });
 });
 
+function zoneForCoachOnPlatform(serviceId, coachId, platform) {
+  if (!serviceId || !coachId) return 'D';
+  const pf = provider.getPlatformZoneOrder()[String(platform)] || [];
+  const idx = provider.getFormation().indexOf(coachId);
+  return pf[idx] != null ? pf[idx] : 'D';
+}
+function defaultZoneForService(serviceId, coachId) {
+  return zoneForCoachOnPlatform(serviceId, coachId, provider.getInitialPlatform());
+}
+
+function computeOnboardProgress({ legs, delayMinutes = 0, clock, status }) {
+  if (!legs || legs.length === 0) return null;
+  const clockMin = hhmmToMinutes(clock) || 0;
+  const firstLeg = legs[0];
+  const lastLeg = legs[legs.length - 1];
+  const firstDepMin = hhmmToMinutes(firstLeg.dep);
+  const lastArrMin = hhmmToMinutes(lastLeg.arr) + delayMinutes;
+  const stName = (id) => (provider.getStation(id) ? provider.getStation(id).name : id);
+
+  if (status === 'arrived' || clockMin >= lastArrMin) {
+    return {
+      status: 'arrived',
+      section: `Arrived at ${stName(lastLeg.toStation)}`,
+      nextStop: stName(lastLeg.toStation),
+      nextStopId: lastLeg.toStation,
+      eta: lastLeg.arr,
+      delayedEta: minutesToHhmm(lastArrMin),
+      progressPct: 100,
+    };
+  }
+
+  if (status !== 'boarded' && clockMin < firstDepMin) {
+    return {
+      status: 'pre_boarding',
+      section: `At ${stName(firstLeg.fromStation)}`,
+      nextStop: stName(firstLeg.toStation),
+      nextStopId: firstLeg.toStation,
+      eta: firstLeg.arr,
+      delayedEta: minutesToHhmm(hhmmToMinutes(firstLeg.arr) + delayMinutes),
+      progressPct: 0,
+    };
+  }
+
+  // Active / onboard
+  let activeLeg = firstLeg;
+  for (const leg of legs) {
+    const d = hhmmToMinutes(leg.dep);
+    const a = hhmmToMinutes(leg.arr) + delayMinutes;
+    if (clockMin >= d && clockMin <= a) {
+      activeLeg = leg;
+      break;
+    }
+    if (clockMin > a) activeLeg = leg;
+  }
+
+  const totalDur = Math.max(1, lastArrMin - firstDepMin);
+  const progressPct = Math.max(0, Math.min(100, Math.round(((clockMin - firstDepMin) / totalDur) * 100)));
+  const activeArrMin = hhmmToMinutes(activeLeg.arr);
+  return {
+    status: 'onboard',
+    section: `${stName(activeLeg.fromStation)} → ${stName(activeLeg.toStation)}`,
+    nextStop: stName(activeLeg.toStation),
+    nextStopId: activeLeg.toStation,
+    eta: activeLeg.arr,
+    delayedEta: minutesToHhmm(activeArrMin + delayMinutes),
+    progressPct,
+  };
+}
+
+function computeDisruptionAlternatives({ date, legs, clock, stepFree }) {
+  const firstLeg = legs[0];
+  const lastLeg = legs[legs.length - 1];
+  const from = firstLeg ? firstLeg.fromStation : 'B';
+  const to = lastLeg ? lastLeg.toStation : 'A';
+  const clockMin = hhmmToMinutes(clock) || 0;
+  const alts = [];
+  for (const e of EDGES) {
+    if (e.from !== from || e.to !== to) continue;
+    if (firstLeg && e.serviceId === firstLeg.serviceId) continue;
+    if (e.depMin <= clockMin) continue;
+    alts.push({
+      journeyId: e.serviceId,
+      legs: [e],
+      railFare: e.fare,
+      dep: e.dep,
+      arr: e.arr,
+      planningOnly: true,
+      accessible: true,
+      note: stepFree ? 'Step-free access preserved (planning-only; no automatic ticket exchange).' : 'Planning-only alternative.',
+    });
+  }
+  // Also allow Surat -> Ahmedabad H3 if after 09:00 or from Surat
+  if (alts.length < 2) {
+    const h2 = EDGES.find((e) => e.serviceId === 'H2' && e.from === 'B' && e.to === 'S');
+    const h3 = EDGES.find((e) => e.serviceId === 'H3' && e.from === 'S' && e.to === 'A');
+    if (h2 && h3 && h2.depMin > clockMin) {
+      alts.push({
+        journeyId: 'H2->H3',
+        legs: [h2, h3],
+        railFare: h2.fare + h3.fare,
+        dep: h2.dep,
+        arr: h3.arr,
+        planningOnly: true,
+        accessible: true,
+        note: 'Connecting bullet via Surat (20 min transfer, planning-only).',
+      });
+    }
+  }
+  return alts.slice(0, 2);
+}
+
 // trip snapshot
 app.get('/api/trips/:id', (req, res) => {
   try {
     const { id } = req.params;
+    const stepFree = req.query.stepFree !== 'false';
     const b = dbGet('SELECT * FROM bookings WHERE id=?', [id]);
     if (!b) return res.status(404).json({ error: 'booking not found' });
     const legs = dbAll('SELECT * FROM booking_legs WHERE bookingId=? ORDER BY legIndex', [id]);
-    const hold = dbGet('SELECT * FROM holds WHERE id=?', [b.holdId]);
     const ts = dbGet('SELECT * FROM trip_state WHERE tripId=?', [id]) || {};
-    const revision = ts.revision || 1; // shared demo revision
+    const demoState = getDemoState();
+    const revision = ts.revision || 1;
     const firstLeg = legs[0] || {};
-    const svc = servicesById[firstLeg.serviceId];
-    const platform = ts.platform != null ? ts.platform : scenario.initialPlatform;
+    const lastLeg = legs[legs.length - 1] || firstLeg;
+    const svc = provider.getService(firstLeg.serviceId);
+    const platform = ts.platform != null ? ts.platform : provider.getInitialPlatform();
+    const previousPlatform = ts.previousPlatform != null ? ts.previousPlatform : null;
     const zone = ts.zone || defaultZoneForService(firstLeg.serviceId, firstLeg.coach);
+    const delayMinutes = ts.delayMinutes || 0;
+    const tripDate = b.date || DEMO_DATE;
+
+    const stationRoute = computeStationRoute({
+      platform,
+      zone,
+      stepFree,
+      liftClosed: demoState.liftClosed,
+    });
+    const firstMile = computeFirstMile({
+      serviceId: firstLeg.serviceId,
+      clockMin: hhmmToMinutes(demoState.clock),
+      mode: req.query.firstMile || 'bus',
+      stationWalkMinutes: stationRoute.reachable ? stationRoute.totalMinutes : 9,
+      isDefaultDate: tripDate === DEMO_DATE,
+    });
+    const lastMile = computeLastMile({
+      arrMin: hhmmToMinutes(lastLeg.arr) || 660,
+      delayMinutes,
+      mode: req.query.lastMile || 'bus',
+    });
+    const onboardProgress = computeOnboardProgress({
+      legs,
+      delayMinutes,
+      clock: demoState.clock,
+      status: b.status,
+    });
+    const disruptionAlternatives = demoState.connectionUnavailable
+      ? computeDisruptionAlternatives({ date: tripDate, legs, clock: demoState.clock, stepFree })
+      : [];
+    const alerts = dbAll('SELECT * FROM alerts WHERE tripId=? ORDER BY id', [id]);
+
     res.json({
       tripId: b.id,
       bookingId: b.id,
@@ -598,97 +1344,300 @@ app.get('/api/trips/:id', (req, res) => {
       passengers: JSON.parse(b.passengers || '[]'),
       createdAt: b.createdAt,
       revision,
-      service: svc ? { id: svc.id, railType: svc.railType } : null,
+      service: svc ? { id: svc.id, name: svc.name || svc.id, railType: svc.railType } : null,
       legs,
       platform,
+      previousPlatform,
       zone,
-      delayMinutes: ts.delayMinutes || 0,
-      date: DEMO_DATE,
+      delayMinutes,
+      date: tripDate,
+      stationRoute,
+      firstMile,
+      lastMile,
+      onboardProgress,
+      disruptionAlternatives,
+      demoState,
+      alerts,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-function zoneForCoachOnPlatform(serviceId, coachId, platform) {
-  if (!serviceId || !coachId) return 'D';
-  const pf = scenario.platformZoneOrder[String(platform)] || [];
-  const idx = scenario.formation.indexOf(coachId);
-  return pf[idx] != null ? pf[idx] : 'D';
-}
-function defaultZoneForService(serviceId, coachId) {
-  return zoneForCoachOnPlatform(serviceId, coachId, scenario.initialPlatform);
-}
-function defaultZoneForServiceByPlatform(serviceId, coachId, platform) {
-  return zoneForCoachOnPlatform(serviceId, coachId, platform);
-}
-
 // events for a trip (poll by revision / after)
 app.get('/api/trips/:id/events', (req, res) => {
   const { id } = req.params;
   const { after } = req.query;
+  const ts = dbGet('SELECT revision FROM trip_state WHERE tripId=?', [id]);
+  const revision = (ts && ts.revision) || 1;
   const rows = dbAll('SELECT * FROM alerts WHERE tripId=? ORDER BY id', [id]);
   let filtered = rows;
   if (after != null) {
     const n = parseInt(after, 10);
     if (!isNaN(n)) filtered = rows.filter((r) => r.id > n);
   }
-  res.json({ tripId: id, revision: 1, events: filtered, count: filtered.length });
+  res.json({ tripId: id, revision, events: filtered, count: filtered.length });
 });
 
-// demo event injector (platform change, delay, etc.)
+// demo event injector
 app.post('/api/demo/events', (req, res) => {
   try {
-    const { tripId, type, current, serviceTime, previous } = req.body;
+    const { tripId: reqTripId, type, current, serviceTime, previous, eventId, delta } = req.body;
     const now = Date.now();
-    const ts = dbGet('SELECT * FROM trip_state WHERE tripId=?', [tripId]) || {};
-    const revision = (ts.revision || 0) + 1;
-    let platform = ts.platform; let zone = ts.zone; let delayMinutes = ts.delayMinutes || 0;
-    if (type === 'platform_change') {
-      platform = current != null ? parseInt(current, 10) : platform;
-      const legs = dbAll('SELECT * FROM booking_legs WHERE bookingId=? ORDER BY legIndex LIMIT 1', [tripId]);
-      const svc = legs && legs[0] ? servicesById[legs[0].serviceId] : null;
-      const coach = legs && legs[0] ? legs[0].coach : null;
-      zone = defaultZoneForServiceByPlatform(svc ? svc.id : null, coach, platform);
-    } else if (type === 'delay_minutes') {
-      delayMinutes = current != null ? parseInt(current, 10) : delayMinutes;
-    } else if (type === 'board') {
-      db.prepare('UPDATE bookings SET status=?, updatedAt=? WHERE id=?').run(['boarded', now, tripId]);
-    } else if (type === 'arrive') {
-      db.prepare('UPDATE bookings SET status=?, updatedAt=? WHERE id=?').run(['arrived', now, tripId]);
+    const demoState = getDemoState();
+    const tripId = reqTripId || demoState.activeTripId;
+
+    // Deduplicate by eventId
+    if (eventId && demoState.processedEventIds.includes(eventId)) {
+      const ts = tripId ? dbGet('SELECT * FROM trip_state WHERE tripId=?', [tripId]) || {} : {};
+      return res.json({
+        ok: true,
+        deduplicated: true,
+        revision: ts.revision || 1,
+        platform: ts.platform != null ? ts.platform : provider.getInitialPlatform(),
+        zone: ts.zone || 'D',
+        demoState,
+      });
     }
-    db.prepare('INSERT OR REPLACE INTO trip_state (tripId, platform, zone, delayMinutes, revision) VALUES (?,?,?,?,?)')
-      .run([tripId, platform, zone, delayMinutes, revision]);
-    db.prepare('INSERT INTO alerts (tripId, type, previous, current, serviceTime, createdAt) VALUES (?,?,?,?,?,?)')
-      .run([tripId, type, previous || null, current || null, serviceTime || null, now]);
+
+    let effectiveType = type;
+    let effectiveCurrent = current;
+    let effectivePrevious = previous;
+    let effectiveServiceTime = serviceTime;
+    let eventMessage = null;
+    let nextSeq = demoState.eventSeq;
+
+    if (type === 'next_event') {
+      const script = provider.getDemoEventsScript();
+      const nextStep = script[nextSeq];
+      if (!nextStep) {
+        return res.status(409).json({ error: 'All scripted demo events have already been played.' });
+      }
+      nextSeq += 1;
+      effectiveType = nextStep.type;
+      effectiveCurrent = nextStep.current != null ? nextStep.current : null;
+      effectivePrevious = nextStep.previous != null ? nextStep.previous : null;
+      effectiveServiceTime = nextStep.serviceTime;
+      eventMessage = nextStep.message;
+    }
+
+    const ts = tripId ? dbGet('SELECT * FROM trip_state WHERE tripId=?', [tripId]) || {} : {};
+    const revision = (ts.revision || 0) + 1;
+    let platform = ts.platform != null ? ts.platform : provider.getInitialPlatform();
+    let previousPlatform = ts.previousPlatform != null ? ts.previousPlatform : null;
+    let zone = ts.zone || 'D';
+    let delayMinutes = ts.delayMinutes || 0;
+    let liftClosed = demoState.liftClosed;
+    let connectionUnavailable = demoState.connectionUnavailable;
+    let clock = demoState.clock;
+
+    if (req.body.clock) {
+      clock = req.body.clock;
+    } else if (type === 'next_event' && effectiveServiceTime) {
+      clock = effectiveServiceTime;
+    }
+
+    if (effectiveType === 'platform_change') {
+      previousPlatform = effectivePrevious != null ? parseInt(effectivePrevious, 10) : platform;
+      platform = effectiveCurrent != null ? parseInt(effectiveCurrent, 10) : platform;
+      if (tripId) {
+        const legs = dbAll('SELECT * FROM booking_legs WHERE bookingId=? ORDER BY legIndex', [tripId]);
+        for (const leg of legs) {
+          const legZone = zoneForCoachOnPlatform(leg.serviceId, leg.coach, platform);
+          db.prepare('UPDATE booking_legs SET platform=?, zone=? WHERE bookingId=? AND legIndex=?')
+            .run([platform, legZone, tripId, leg.legIndex]);
+        }
+        const svcId = legs && legs[0] ? legs[0].serviceId : 'H1';
+        const coach = legs && legs[0] ? legs[0].coach : 'C2';
+        zone = zoneForCoachOnPlatform(svcId, coach, platform);
+      }
+      eventMessage = eventMessage || `Platform changed from ${previousPlatform} to ${platform}.`;
+    } else if (effectiveType === 'delay_minutes') {
+      if (delta != null) {
+        const deltaVal = parseInt(delta, 10);
+        if (!Number.isNaN(deltaVal)) delayMinutes = Math.max(0, delayMinutes + deltaVal);
+      } else if (effectiveCurrent != null) {
+        const currentVal = parseInt(effectiveCurrent, 10);
+        if (!Number.isNaN(currentVal)) delayMinutes = currentVal;
+      }
+      eventMessage = eventMessage || `Service delayed by +${delayMinutes} minutes.`;
+    } else if (effectiveType === 'close_lift' || effectiveType === 'lift_closed') {
+      liftClosed = true;
+      eventMessage = eventMessage || 'Lift closed. Step-free route requires station assistance.';
+    } else if (effectiveType === 'open_lift' || effectiveType === 'lift_opened') {
+      liftClosed = false;
+      eventMessage = eventMessage || 'Lift reopened. Step-free route available.';
+    } else if (effectiveType === 'make_connection_unavailable' || effectiveType === 'connection_unavailable') {
+      connectionUnavailable = true;
+      eventMessage = eventMessage || 'Connection marked unavailable. Review planning-only alternatives.';
+    } else if (effectiveType === 'departure_in_30' || effectiveType === 'reminder') {
+      eventMessage = eventMessage || 'Departure in 30 minutes (H1 Corridor Express at 08:30).';
+    } else if (effectiveType === 'boarding_open' || effectiveType === 'boarding') {
+      eventMessage = eventMessage || 'Boarding open — proceed to the current platform.';
+    } else if (effectiveType === 'board') {
+      if (tripId) db.prepare('UPDATE bookings SET status=?, updatedAt=? WHERE id=?').run(['boarded', now, tripId]);
+      eventMessage = eventMessage || 'Boarded train.';
+    } else if (effectiveType === 'arrive' || effectiveType === 'arrival') {
+      if (tripId) db.prepare('UPDATE bookings SET status=?, updatedAt=? WHERE id=?').run(['arrived', now, tripId]);
+      eventMessage = eventMessage || 'Arrived at Ahmedabad Exit 2, Bay B.';
+    }
+
+    const processedIds = [...demoState.processedEventIds];
+    if (eventId) processedIds.push(eventId);
+
+    db.prepare(
+      'UPDATE demo_state SET clock=?, liftClosed=?, connectionUnavailable=?, eventSeq=?, processedEventIds=? WHERE id=1'
+    ).run([clock, liftClosed ? 1 : 0, connectionUnavailable ? 1 : 0, nextSeq, JSON.stringify(processedIds)]);
+
+    if (tripId) {
+      db.prepare(
+        'INSERT OR REPLACE INTO trip_state (tripId, platform, previousPlatform, zone, delayMinutes, revision) VALUES (?,?,?,?,?,?)'
+      ).run([tripId, platform, previousPlatform, zone, delayMinutes, revision]);
+      db.prepare(
+        'INSERT INTO alerts (tripId, type, previous, current, serviceTime, message, createdAt) VALUES (?,?,?,?,?,?,?)'
+      ).run([
+        tripId,
+        effectiveType,
+        effectivePrevious != null ? String(effectivePrevious) : null,
+        effectiveCurrent != null ? String(effectiveCurrent) : (effectiveType === 'delay_minutes' && delta != null ? String(delayMinutes) : null),
+        effectiveServiceTime || clock,
+        eventMessage,
+        now,
+      ]);
+    }
+
     saveDb();
-    res.json({ ok: true, revision, platform, zone });
+    res.json({
+      ok: true,
+      type: effectiveType,
+      revision,
+      platform,
+      previousPlatform,
+      zone,
+      delayMinutes,
+      clock,
+      liftClosed,
+      connectionUnavailable,
+      eventSeq: nextSeq,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// voice guide
+// demo reset
+app.post('/api/demo/reset', (req, res) => {
+  try {
+    const tables = ['services', 'service_stops', 'segment_fares', 'seat_occupancy', 'holds', 'bookings', 'booking_legs', 'trip_state', 'alerts', 'demo_state', 'meta'];
+    for (const t of tables) db.exec(`DELETE FROM ${t}`);
+    seedIfEmpty();
+    res.json({ ok: true, date: DEMO_DATE, clock: provider.getInitialClock() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// rule-based guide & NLP planner
+function parseGuideQuery(raw) {
+  const q = String(raw || '').toLowerCase();
+  const parsedFields = {};
+  let unknownPlace = null;
+
+  // Date parsing
+  if (q.includes('28 jan') || q.includes('2027-01-28') || q.includes('jan 28') || q.includes('28th')) {
+    parsedFields.date = '2027-01-28';
+  } else if (q.includes('30 jan') || q.includes('2027-01-30') || q.includes('jan 30') || q.includes('30th') || q.includes('tomorrow')) {
+    parsedFields.date = '2027-01-30';
+  } else if (q.includes('29 jan') || q.includes('2027-01-29') || q.includes('jan 29') || q.includes('29th') || q.includes('today')) {
+    parsedFields.date = '2027-01-29';
+  }
+
+  // Station parsing
+  const stationPositions = [];
+  const stationPatterns = [
+    { id: 'B', name: 'boisar' },
+    { id: 'S', name: 'surat' },
+    { id: 'A', name: 'ahmedabad' },
+  ];
+  for (const sp of stationPatterns) {
+    const idx = q.indexOf(sp.name);
+    if (idx >= 0) stationPositions.push({ id: sp.id, idx });
+  }
+  stationPositions.sort((a, b) => a.idx - b.idx);
+  if (stationPositions.length >= 2) {
+    parsedFields.from = stationPositions[0].id;
+    parsedFields.to = stationPositions[1].id;
+  } else if (stationPositions.length === 1) {
+    if (q.includes('to ' + stationPatterns.find((p) => p.id === stationPositions[0].id).name)) {
+      parsedFields.to = stationPositions[0].id;
+      if (parsedFields.to !== 'B') parsedFields.from = 'B';
+    } else {
+      parsedFields.from = stationPositions[0].id;
+    }
+  }
+
+  // Unknown place check
+  const knownUnsupported = ['mumbai', 'pune', 'delhi', 'vadodara', 'baroda', 'thane', 'vapi', 'bharuch'];
+  for (const place of knownUnsupported) {
+    if (q.includes(place)) {
+      unknownPlace = place[0].toUpperCase() + place.slice(1);
+      break;
+    }
+  }
+
+  // Mode
+  if (q.includes('regular') || q.includes('slow')) parsedFields.mode = 'regular';
+  else if (q.includes('all') || q.includes('both') || q.includes('any')) parsedFields.mode = 'all';
+  else if (q.includes('bullet') || q.includes('fast') || q.includes('high speed')) parsedFields.mode = 'bullet';
+
+  // Budget
+  const budgetMatch = /(?:₹|rs\.?|inr|budget|under|below|max)\s*(\d{2,5})/i.exec(q) || /(\d{3,5})\s*(?:rs|rupees|inr)/i.exec(q);
+  if (budgetMatch) parsedFields.budget = parseInt(budgetMatch[1], 10);
+
+  // Sort
+  if (q.includes('cheap') || q.includes('lowest') || q.includes('budget')) parsedFields.sort = 'cheapest';
+  else if (q.includes('fast') || q.includes('quick') || q.includes('earliest')) parsedFields.sort = 'fastest';
+  else if (q.includes('effort') || q.includes('easy') || q.includes('direct') || q.includes('no change')) parsedFields.sort = 'effort';
+
+  // Step-free
+  if (q.includes('step-free') || q.includes('step free') || q.includes('wheelchair') || q.includes('lift') || q.includes('accessible') || q.includes('no stairs')) {
+    parsedFields.stepFree = true;
+  }
+
+  return { parsedFields, unknownPlace };
+}
+
 app.post('/api/guide', (req, res) => {
   try {
     const { intent, tripId, lastLandmark, query } = req.body;
+    const rawInput = intent || query || '';
     let trip = tripId ? dbGet('SELECT * FROM bookings WHERE id=?', [tripId]) : null;
     const legs = trip ? dbAll('SELECT * FROM booking_legs WHERE bookingId=? ORDER BY legIndex', [tripId]) : [];
+    const demoState = getDemoState();
+
     if (trip) {
       const ts = dbGet('SELECT * FROM trip_state WHERE tripId=?', [tripId]) || {};
-      trip.platform = ts.platform != null ? ts.platform : scenario.initialPlatform;
-      trip.zone = ts.zone || defaultZoneForService(legs[0] && legs[0].serviceId);
+      trip.platform = ts.platform != null ? ts.platform : provider.getInitialPlatform();
+      trip.zone = ts.zone || defaultZoneForService(legs[0] && legs[0].serviceId, legs[0] && legs[0].coach);
     }
-    const answer = guideAnswer(intent || query, trip, legs, lastLandmark);
-    res.json({ answer, followups: answer.followups, spoken: answer.spoken });
+
+    const answer = guideAnswer(rawInput, trip, legs, lastLandmark, demoState);
+    res.json({
+      answer,
+      followups: answer.followups,
+      followup: answer.followup,
+      parsedFields: answer.parsedFields,
+      spoken: answer.spoken,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-function guideAnswer(input, trip, legs, lastLandmark) {
+function guideAnswer(input, trip, legs, _lastLandmark, demoState) {
   const q = String(input || '').toLowerCase();
-  const platform = (trip && trip.platform != null) ? trip.platform : scenario.initialPlatform;
+  const { parsedFields, unknownPlace } = parseGuideQuery(input);
+  const platform = trip && trip.platform != null ? trip.platform : provider.getInitialPlatform();
   let zone = (trip && trip.zone) || 'D';
   const first = legs && legs[0] ? legs[0] : {};
   const coach = first.coach || 'C2';
@@ -696,23 +1645,60 @@ function guideAnswer(input, trip, legs, lastLandmark) {
   if ((!trip || !trip.zone) && first.serviceId) {
     zone = defaultZoneForService(first.serviceId, first.coach);
   }
+
   let spoken = '';
-  let followups = ['Which platform?', 'How do I get there?', 'Repeat', 'Where is my seat?'];
+  let followup = null;
+  const followups = ['Which platform?', 'How do I get there?', 'Repeat', 'Where is my seat?'];
+
   if (q.includes('platform')) {
     spoken = `Platform ${platform}. Coach ${coach} is expected in Zone ${zone}.`;
   } else if (q.includes('how do i get there') || q.includes('get there')) {
-    spoken = `Proceed through security to Gate ${platform}, then to Zone ${zone} for Coach ${coach}. Step-free route uses the lift.`;
+    if (demoState && demoState.liftClosed) {
+      spoken = `The lift is currently closed. Please proceed to the Help Desk for step-free assistance to Platform ${platform}, Zone ${zone}.`;
+    } else {
+      spoken = `Proceed through security to Gate ${platform}, then to Zone ${zone} for Coach ${coach}. Step-free route uses the lift.`;
+    }
   } else if (q.includes('repeat')) {
     spoken = `Repeating: Platform ${platform}, Zone ${zone}. Coach ${coach}, seat ${seat}.`;
   } else if (q.includes('where is my seat') || q.includes('seat')) {
     spoken = `Your seat is Coach ${coach}, seat ${seat}.`;
+  } else if (unknownPlace) {
+    spoken = `I only have timetable data for Boisar, Surat, and Ahmedabad — I cannot look up ${unknownPlace}.`;
+    followup = `Which of Boisar, Surat, or Ahmedabad are you travelling between?`;
+  } else if (Object.keys(parsedFields).length > 0 && !trip) {
+    const searchDate = parsedFields.date || DEMO_DATE;
+    const from = parsedFields.from || 'B';
+    const to = parsedFields.to || 'A';
+    const mode = parsedFields.mode || 'bullet';
+    const { journeys } = searchJourneys({
+      date: searchDate,
+      from,
+      to,
+      mode,
+      budget: parsedFields.budget != null ? parsedFields.budget : null,
+      budgetMode: parsedFields.budget != null ? 'strict' : null,
+      stepFree: Boolean(parsedFields.stepFree),
+      sort: parsedFields.sort || 'time',
+    });
+    const h1Count = provider.getStartingThroughSeats(searchDate, 'H1');
+    if (searchDate === '2027-01-28' && h1Count === 0) {
+      followup = '28 Jan has 0 seats on direct H1 Corridor Express. Would you like to check 29 Jan instead?';
+      spoken = `On 28 Jan, direct H1 is full. ${journeys.length} alternative(s) remain from ${provider.getStation(from).name} to ${provider.getStation(to).name}.`;
+    } else if (journeys.length === 0) {
+      spoken = `No matching services found for ${searchDate} from ${provider.getStation(from).name} to ${provider.getStation(to).name}.`;
+      followup = 'Would you like to relax your budget or try 29 Jan?';
+    } else {
+      const top = journeys[0];
+      spoken = `Found ${journeys.length} option(s) on ${searchDate}. Top option: ${top.journeyId} departing ${top.legs[0].dep}, arriving ${top.legs[top.legs.length - 1].arr} (₹${top.railFare} rail).`;
+    }
   } else if (trip) {
     const eta = first.arr ? `, expected ${first.arr}` : '';
     spoken = `Your trip ${trip.id} is ${trip.status}${eta}. Next action: proceed to the station.`;
   } else {
-    spoken = `I can help with: Which platform? How do I get there? Repeat. Or ask for station assistance.`;
+    spoken = `I can help with: Which platform? How do I get there? Repeat. Or ask to search Boisar to Ahmedabad.`;
   }
-  return { spoken, followups };
+
+  return { spoken, followups, followup, parsedFields };
 }
 
 // Serve built client in production through a single origin; /api routes take precedence.

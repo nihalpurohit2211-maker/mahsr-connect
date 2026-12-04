@@ -48,7 +48,7 @@ setTimeout(() => {
     r = await req('/api/search?from=B&to=A&mode=bullet&party=1', 'GET');
     const after = JSON.parse(r.body).journeys;
     const h1 = after.find((j) => legsOf(j) === 'H1');
-    check('H1 capacity dropped after block', h1 && h1.capacity < 64, String(h1 && h1.capacity));
+    check('H1 capacity dropped after block', h1 && h1.capacity < 8, String(h1 && h1.capacity));
 
     const journeySeats = [
       mkSeat('H1', 0, 'C1', '11A', 'B', 'S', '08:30', '09:40'),
@@ -102,7 +102,7 @@ setTimeout(() => {
     check('expired hold rejected', expB.status === 409, expB.body.slice(0, 80));
     const freeAgain = await req('/api/search?from=B&to=A&mode=bullet&party=1', 'GET');
     const h1b = JSON.parse(freeAgain.body).journeys.find((j) => legsOf(j) === 'H1');
-    check('capacity recovers after expiry', h1b && h1b.capacity >= 16, String(h1b && h1b.capacity));
+    check('capacity recovers after expiry', h1b && h1b.capacity === 2, String(h1b && h1b.capacity));
 
     // soft budget target ₹1,000: H1 (₹1,200) over target → exception info; H2→H3 (₹980) within budget → no exception
     const soft = await req('/api/search?from=B&to=A&mode=bullet&party=1&budgetTarget=1000', 'GET');

@@ -1,7 +1,14 @@
 {
   "provenance": "Synthetic timetable, station geometry, inventory and fares. Coordinates are approximate city centres, not entrance or stopping coordinates.",
   "date": "2027-01-29",
+  "defaultDate": "2027-01-29",
+  "dates": [
+    "2027-01-28",
+    "2027-01-29",
+    "2027-01-30"
+  ],
   "zone": "Asia/Kolkata",
+  "currency": "INR",
   "clock": "07:35",
   "stations": [
     [
@@ -27,6 +34,7 @@
   "services": [
     {
       "id": "H1",
+      "name": "Corridor Express",
       "railType": "bullet",
       "stops": [
         {
@@ -52,6 +60,7 @@
     },
     {
       "id": "H2",
+      "name": "Surat Link",
       "railType": "bullet",
       "stops": [
         {
@@ -71,6 +80,7 @@
     },
     {
       "id": "H3",
+      "name": "Ahmedabad Link",
       "railType": "bullet",
       "stops": [
         {
@@ -90,6 +100,7 @@
     },
     {
       "id": "R1",
+      "name": "Coastal Connector",
       "railType": "regular",
       "stops": [
         {
@@ -109,6 +120,7 @@
     },
     {
       "id": "R2",
+      "name": "Gujarat Day Express",
       "railType": "regular",
       "stops": [
         {
@@ -405,7 +417,72 @@
       "minutes",
       "stepFree"
     ],
-    "bidirectional": true
+    "bidirectional": true,
+    "amenities": {
+      "help": { "node": "help", "label": "Help Desk", "tag": "help", "stepFree": true },
+      "water": { "node": "water", "label": "Drinking Water", "tag": "water", "stepFree": true },
+      "toilet": { "node": "wc", "label": "Toilets (WC)", "tag": "toilet", "stepFree": true },
+      "parking": { "node": "parking", "label": "Parking", "tag": "parking", "stepFree": true },
+      "taxi": { "node": "taxi", "label": "Taxi & Cab Stand", "tag": "taxi", "stepFree": true }
+    }
+  },
+  "startingThroughSeatsByDate": {
+    "2027-01-28": { "H1": 0, "H2": 4, "H3": 2, "R1": 6, "R2": 8 },
+    "2027-01-29": { "H1": 8, "H2": 5, "H3": 3, "R1": 4, "R2": 12 },
+    "2027-01-30": { "H1": 14, "H2": 9, "H3": 8, "R1": 6, "R2": 15 }
+  },
+  "firstMile": {
+    "from": "Sample home, Boisar",
+    "to": "East entrance",
+    "bus": {
+      "name": "Local B1",
+      "walkMinutes": 6,
+      "bufferMinutes": 2,
+      "fare": 20,
+      "departArrive": [
+        ["07:10", "07:25"],
+        ["07:43", "07:58"],
+        ["07:57", "08:12"],
+        ["08:07", "08:22"],
+        ["08:22", "08:37"]
+      ]
+    },
+    "cab": {
+      "estimatedFare": 130,
+      "pickupMinutes": 5,
+      "driveMinutes": 15
+    }
+  },
+  "lastMile": {
+    "from": "Ahmedabad Exit 2, Bay B",
+    "to": "Sample home, Ahmedabad",
+    "exitWalkMinutes": 4,
+    "bus": {
+      "name": "Local A2",
+      "fare": 30,
+      "departures": ["11:06", "11:26", "11:46", "12:06", "12:26", "12:46", "13:06", "13:26", "13:46", "14:06"],
+      "rideMinutes": 20,
+      "walkHomeMinutes": 5
+    },
+    "cab": {
+      "estimatedFare": 180,
+      "pickupMinutes": 5,
+      "driveMinutes": 18,
+      "externalUrl": "https://www.rapido.bike/"
+    }
+  },
+  "expectedH1": {
+    "railPayable": 1200,
+    "publicDoorTotal": 1250,
+    "normalHomeETA": "11:31",
+    "delayedHomeETA": "11:51",
+    "lateRailMinutes": 5,
+    "lateHomeMinutes": 20
+  },
+  "realWorldReferenceOnly": {
+    "name": "12009 Mumbai Central–Ahmedabad Shatabdi Express",
+    "reference": "https://www.confirmtkt.com/train-schedule/12009",
+    "rule": "Illustrates a real corridor train name. Never claim it stops at Boisar or copy live availability. Keep the five playable services fictional."
   },
   "events": [
     [

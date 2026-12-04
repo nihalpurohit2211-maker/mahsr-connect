@@ -1,14 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useApp } from './context/AppContext';
-
-// ---------- minimal router ----------
-type Route = { path: string; component: React.ComponentType<any> };
-function matchRoute(pathname: string, routePath: string): RegExpMatchArray | null {
-  const re = new RegExp('^' + routePath.replace(/:(\w+)/g, '([^/?#]+)') + '$');
-  return re.exec(pathname);
-}
-
-// ---------- pages (lazy-loaded placeholders, filled in phases) ----------
 import Home from './pages/Home';
 import Search from './pages/Search';
 import HelpMePlan from './pages/HelpMePlan';
@@ -23,6 +14,13 @@ import Arrival from './pages/Arrival';
 import Guide from './pages/Guide';
 import DemoControls from './components/DemoControls';
 
+type Route = { path: string; component: React.ComponentType<any> };
+
+function matchRoute(pathname: string, routePath: string): RegExpMatchArray | null {
+  const re = new RegExp('^' + routePath.replace(/:(\w+)/g, '([^/?#]+)') + '$');
+  return re.exec(pathname);
+}
+
 const ROUTES: Route[] = [
   { path: '/', component: Home },
   { path: '/search', component: Search },
@@ -31,12 +29,14 @@ const ROUTES: Route[] = [
   { path: '/seat', component: SeatSelection },
   { path: '/review', component: Review },
   { path: '/ticket/:id', component: Ticket },
+  { path: '/trip', component: MyTrip },
   { path: '/trip/:id', component: MyTrip },
   { path: '/station/:id', component: StationBoarding },
   { path: '/onboard/:id', component: Onboard },
   { path: '/arrival/:id', component: Arrival },
   { path: '/guide', component: Guide },
 ];
+
 function resolve(pathname: string) {
   for (const r of ROUTES) {
     const m = matchRoute(pathname, r.path);
@@ -49,36 +49,273 @@ function resolve(pathname: string) {
   return { Component: Home, params: {} };
 }
 
+function pageSummary(pathname: string, tripId: string | null, platform: number, zone: string, delayMinutes: number): string {
+  if (pathname === '/' || pathname === '/search') {
+    return 'Find a train between Boisar, Surat, and Ahmedabad. Choose your date, rail mode, and home or onward travel.';
+  }
+  if (pathname === '/plan' || pathname === '/guide') {
+    return 'Assisted planning and voice guide. Type a plain-language request or tap a question chip.';
+  }
+  if (pathname === '/results') {
+    return 'Compare matching journeys by cheapest door total, earliest arrival, or least effort. Select an option to inspect the route map, then continue to seats.';
+  }
+  if (pathname === '/seat') {
+    return 'Choose your coach and seat. Gold marks your selected seat; crossed-out seats are taken.';
+  }
+  if (pathname === '/review') {
+    return 'Review your passenger details, rail fare, and external travel estimates before confirming.';
+  }
+  if (pathname.startsWith('/trip') || pathname.startsWith('/station')) {
+    const delayNote = delayMinutes > 0 ? ` Current delay is ${delayMinutes} minutes.` : '';
+    return tripId
+      ? `My Trip ${tripId}. Current boarding is Platform ${platform}, Zone ${zone}.${delayNote}`
+      : 'No active trip yet. Search for a train to start your sample journey.';
+  }
+  if (pathname.startsWith('/onboard')) {
+    return `On board. Check your next stop, expected arrival, and onward connection.${delayMinutes > 0 ? ` Running ${delayMinutes} minutes late.` : ''}`;
+  }
+  if (pathname.startsWith('/arrival')) {
+    return 'Arrived at Ahmedabad. Follow Exit 2 to Bay B for your onward bus or cab.';
+  }
+  return 'MAHSR Connect sample journey.';
+}
+
 export default function App() {
-  const { ready } = useApp();
+  const { ready, activeTripId, demoState, speak, stopSpeaking, speaking, ttsSupported } = useApp();
   const [pathname, setPathname] = useState(window.location.pathname);
-  const navigate = useCallback((to: string) => { window.history.pushState({}, '', to); setPathname(window.location.pathname); }, []);
-  useEffect(() => {
-    const on = () => setPathname(window.location.pathname);
-    window.addEventListener('popstate', on);
-    return () => window.removeEventListener('popstate', on);
+  const mainRef = useRef<HTMLElement>(null);
+  const isFirstRender = useRef(true);
+
+  const navigate = useCallback((to: string) => {
+    window.history.pushState({}, '', to);
+    setPathname(window.location.pathname);
+    window.scrollTo(0, 0);
   }, []);
-  const { Component, params } = resolve(pathname);
-  const tripId = sessionStorage.getItem('mahsr_booking_id');
+
+  useEffect(() => {
+    const onPop = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
+    const h1 = mainRef.current?.querySelector('h1') as HTMLElement | null;
+    const target = h1 || mainRef.current;
+    if (target) {
+      if (!target.hasAttribute('tabindex')) {
+        target.setAttribute('tabindex', '-1');
+      }
+      target.focus({ preventScroll: true });
+    }
+  }, [pathname, ready]);
+
   if (!ready) return null;
+
+  const { Component, params } = resolve(pathname);
+  const tripId = activeTripId || sessionStorage.getItem('mahsr_booking_id');
+  const tripHref = tripId ? `/trip/${tripId}` : '/trip';
+
+  const isSearchActive = pathname === '/' || pathname === '/search' || pathname === '/results';
+  const isPlanActive = pathname === '/plan' || pathname === '/guide';
+  const isTripActive =
+    pathname.startsWith('/trip') ||
+    pathname.startsWith('/station') ||
+    pathname.startsWith('/onboard') ||
+    pathname.startsWith('/arrival') ||
+    pathname.startsWith('/ticket');
+  const isFullBleedSearch = pathname === '/' || pathname === '/search';
+
+  const handleVoiceToggle = () => {
+    if (!ttsSupported) {
+      navigate('/guide');
+      return;
+    }
+    if (speaking) {
+      stopSpeaking();
+    } else {
+      speak(
+        pageSummary(
+          pathname,
+          tripId,
+          demoState.platform,
+          demoState.platform === 2 ? 'B' : 'D',
+          demoState.delayMinutes
+        )
+      );
+    }
+  };
+
   return (
     <div className="shell">
+      <a href="#main-content" className="skip">
+        Skip to content
+      </a>
+
       <header className="header">
-        <div className="brand">
-          <svg viewBox="0 0 52 28" aria-hidden="true"><path fill="#006B68" d="M2 22C17 17 30 0 43 5c4 2 6 6 8 11-11-7-20-6-31 0L4 25Z"/><path fill="#E79C27" d="M5 26c16-4 25-16 40-11-11-1-19 9-31 11Z"/></svg>
-          MAHSR Connect
-        </div>
-        <nav className="nav">
-          <a href="/trip/new" className={`nav-link ${pathname.startsWith('/trip') ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); navigate('/trip/new'); }}>My Trip</a>
-          <a href="/search" className={`nav-link ${pathname === '/search' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); navigate('/search'); }}>Find a train</a>
-          <a href="/plan" className={`nav-link ${pathname === '/plan' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); navigate('/plan'); }}>Help me plan</a>
-          <a href="#" className="nav-link utility" title="Voice guide">Voice guide</a>
-          {tripId && <DemoControls tripId={tripId} navigate={navigate} />}
+        <a
+          href="/search"
+          className="brand"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate('/search');
+          }}
+        >
+          <svg viewBox="0 0 38 22" width="38" height="22" aria-hidden="true">
+            <path
+              fill="#00665F"
+              d="M2 16C13 12 22 2 33 5c2.5.8 4 3 4.5 6.5-8-4.5-15-4-23 0L3 18Z"
+            />
+            <path
+              fill="#F7B53B"
+              d="M4 20c12-3 19-11 31-8-8.5-.5-14.5 6.5-24 8Z"
+            />
+          </svg>
+          <span>MAHSR Connect</span>
+        </a>
+
+        <span
+          style={{
+            fontSize: 12,
+            fontWeight: 600,
+            color: 'var(--text-muted)',
+            background: 'var(--bg)',
+            border: '1px solid var(--border)',
+            borderRadius: 999,
+            padding: '2px 10px',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          Sample journey
+        </span>
+
+        <nav className="nav" aria-label="Primary navigation">
+          <a
+            href="/search"
+            className={`nav-link hide-on-phone ${isSearchActive ? 'active' : ''}`}
+            aria-current={isSearchActive ? 'page' : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              navigate('/search');
+            }}
+          >
+            Find a train
+          </a>
+          <a
+            href="/plan"
+            className={`nav-link hide-on-phone ${isPlanActive ? 'active' : ''}`}
+            aria-current={isPlanActive ? 'page' : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              navigate('/plan');
+            }}
+          >
+            Help me plan
+          </a>
+          <a
+            href={tripHref}
+            className={`nav-link hide-on-phone ${isTripActive ? 'active' : ''}`}
+            aria-current={isTripActive ? 'page' : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              navigate(tripHref);
+            }}
+          >
+            My Trip
+          </a>
+
+          <button
+            type="button"
+            className="nav-link utility"
+            onClick={handleVoiceToggle}
+            aria-pressed={speaking}
+            title={speaking ? 'Stop voice guide' : 'Read current page summary aloud'}
+            style={{ gap: 6 }}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              {speaking ? (
+                <line x1="23" y1="9" x2="17" y2="15" />
+              ) : (
+                <>
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                </>
+              )}
+            </svg>
+            <span>{speaking ? 'Stop voice' : 'Voice guide'}</span>
+          </button>
+
+          <DemoControls tripId={tripId || undefined} navigate={navigate} />
         </nav>
       </header>
-      <main>
+
+      <style>{`
+        @media (max-width: 720px) {
+          .hide-on-phone { display: none !important; }
+          .nav { width: auto !important; justify-content: flex-end !important; }
+        }
+      `}</style>
+
+      <main
+        ref={mainRef}
+        id="main-content"
+        tabIndex={-1}
+        style={isFullBleedSearch ? { maxWidth: 'none', padding: 0 } : undefined}
+      >
         <Component {...params} navigate={navigate} />
       </main>
+
+      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+        <a
+          href="/search"
+          className={isSearchActive ? 'active' : ''}
+          aria-current={isSearchActive ? 'page' : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            navigate('/search');
+          }}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <span>Find a train</span>
+        </a>
+        <a
+          href="/plan"
+          className={isPlanActive ? 'active' : ''}
+          aria-current={isPlanActive ? 'page' : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            navigate('/plan');
+          }}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+          <span>Help me plan</span>
+        </a>
+        <a
+          href={tripHref}
+          className={isTripActive ? 'active' : ''}
+          aria-current={isTripActive ? 'page' : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            navigate(tripHref);
+          }}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M3 10h18" />
+          </svg>
+          <span>My Trip</span>
+        </a>
+      </nav>
     </div>
   );
 }
