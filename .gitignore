@@ -13,3 +13,7 @@ coverage/
 hold-test.json
 .opencode/worktrees/
 .opencode/evidence/tmp/
+
+evidence/baseline/
+evidence/audit/*.png
+evidence/audit/*.jpg
