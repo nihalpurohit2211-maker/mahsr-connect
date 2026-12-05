@@ -1,4 +1,6 @@
-import { useState, useEffect, useMemo } from 'react';
+import "./booking.css";
+import { useState, useEffect, useMemo, useRef } from 'react';
+import CoachPicker from '../components/CoachPicker';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 import type { CoachAvailability, SeatInfo, SeatsResponse } from '../types/api';
@@ -12,6 +14,7 @@ interface StoredSeatSelection {
   arr?: string;
   coach: string;
   seat: string;
+  classId?: string;
   segments: number[];
   fare?: number;
 }
@@ -28,9 +31,18 @@ interface NormalizedLeg {
 }
 
 const STATION_NAMES: Record<string, string> = {
-  B: 'Boisar',
-  S: 'Surat',
-  A: 'Ahmedabad',
+  M: 'Mumbai BKC',
+  THN: 'Thane',
+  VIR: 'Virar',
+  BSR: 'Boisar',
+  VAP: 'Vapi',
+  BLM: 'Bilimora',
+  SRT: 'Surat',
+  BRC: 'Bharuch',
+  VDD: 'Vadodara',
+  AND: 'Anand',
+  ADI: 'Ahmedabad',
+  SBR: 'Sabarmati',
 };
 
 function stationName(code: string): string {
@@ -104,8 +116,8 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
         legIndex: idx,
         serviceId: l.serviceId,
         railType: l.railType,
-        from: l.fromStation || l.from || 'B',
-        to: l.toStation || l.to || 'A',
+        from: l.fromStation || l.from || 'BSR',
+        to: l.toStation || l.to || 'ADI',
         dep: l.dep || '',
         arr: l.arr || '',
         fare: l.fare,
@@ -121,8 +133,8 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
         legIndex: 0,
         serviceId: defaultSvc?.id || scenario?.defaultService || 'H1',
         railType: defaultSvc?.railType || 'bullet',
-        from: firstStop?.station || 'B',
-        to: lastStop?.station || 'A',
+        from: firstStop?.station || 'BSR',
+        to: lastStop?.station || 'ADI',
         dep: firstStop?.dep || '08:30',
         arr: lastStop?.arr || '11:00',
         fare:
@@ -133,6 +145,41 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
     ];
   }, [journey, scenario]);
 
+  const classesList = useMemo(() => {
+    if (Array.isArray(scenario?.classes) && scenario.classes.length > 0) {
+      return scenario.classes;
+    }
+    return [
+      {
+        id: 'EC' as const,
+        name: 'Executive Chair Car',
+        formation: ['E1', 'E2'],
+        seatLayout: { rows: [1, 2, 3, 4, 5], letters: ['A', 'C', 'D', 'F'], aisleBetween: ['C', 'D'], windows: ['A', 'F'] },
+        fareMultiplier: 2.0,
+      },
+      {
+        id: 'CC' as const,
+        name: 'Chair Car',
+        formation: ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8'],
+        seatLayout: { rows: [11, 12, 13, 14, 15, 16, 17, 18], letters: ['A', 'B', 'C', 'D'], aisleBetween: ['B', 'C'], windows: ['A', 'D'] },
+        fareMultiplier: 1.0,
+      },
+    ];
+  }, [scenario]);
+
+  const defaultClassId = scenario?.defaultClass || 'CC';
+
+  const [classByLeg, setClassByLeg] = useState<Record<number, string>>(() => {
+    try {
+      const raw = sessionStorage.getItem('mahsr_class_by_leg');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {}
+    return {};
+  });
+
   const [activeLegIdx, setActiveLegIdx] = useState(0);
   const [seatsByLeg, setSeatsByLeg] = useState<Record<number, SeatsResponse>>({});
   const [selectedByLeg, setSelectedByLeg] = useState<Record<number, string[]>>({});
@@ -140,6 +187,8 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
   const [conflictNotice, setConflictNotice] = useState('');
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [changingClass, setChangingClass] = useState(false);
+  const [classError, setClassError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -147,7 +196,9 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
     setError('');
 
     Promise.all(
-      legs.map((leg) => api.seats(leg.serviceId, leg.from, leg.to, date))
+      legs.map((leg, idx) =>
+        api.seats(leg.serviceId, leg.from, leg.to, date, classByLeg[idx] || defaultClassId)
+      )
     )
       .then((responses) => {
         if (cancelled) return;
@@ -169,6 +220,7 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
         responses.forEach((res, idx) => {
           nextSeatsByLeg[idx] = res;
           const leg = legs[idx];
+          const legClass = res.classId || classByLeg[idx] || defaultClassId;
           const freeSet = new Set<string>();
           for (const coach of res.availability || []) {
             for (const s of coach.seats || []) {
@@ -180,7 +232,8 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
             ? savedSeats.filter(
                 (s) =>
                   s.serviceId === leg.serviceId &&
-                  (s.legIndex === undefined || s.legIndex === idx)
+                  (s.legIndex === undefined || s.legIndex === idx) &&
+                  (!s.classId || s.classId === legClass)
               )
             : [];
 
@@ -196,7 +249,7 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
 
           if (restored.length > 0) {
             nextSelected[idx] = restored.slice(0, party);
-          } else if (party === 1 && droppedSeats.length === 0 && freeSet.has(defaultSeat)) {
+          } else if (party === 1 && droppedSeats.length === 0 && legClass === 'CC' && freeSet.has(defaultSeat)) {
             nextSelected[idx] = [defaultSeat];
           } else {
             nextSelected[idx] = [];
@@ -205,7 +258,7 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
           const chosenFirst = nextSelected[idx][0];
           const chosenCoach = chosenFirst ? seatParts(chosenFirst)?.coach : null;
           const fallbackCoach =
-            res.availability?.find((c) => c.coach === 'C2')?.coach ||
+            (legClass === 'CC' && res.availability?.find((c) => c.coach === 'C2')?.coach) ||
             res.availability?.[0]?.coach ||
             'C1';
           nextCoach[idx] = chosenCoach || fallbackCoach;
@@ -232,24 +285,83 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
     return () => {
       cancelled = true;
     };
-  }, [legs, date, party, scenario?.defaultSeat]);
+  }, [legs, date, party, scenario?.defaultSeat, defaultClassId]);
+
+  const handleClassChange = async (nextClassId: string) => {
+    const leg = legs[activeLegIdx];
+    if (!leg || changingClass) return;
+    setChangingClass(true);
+    setClassError('');
+    setConflictNotice('');
+    try {
+      const res = await api.seats(leg.serviceId, leg.from, leg.to, date, nextClassId);
+      const updatedMap = { ...classByLeg, [activeLegIdx]: nextClassId };
+      setClassByLeg(updatedMap);
+      try {
+        sessionStorage.setItem('mahsr_class_by_leg', JSON.stringify(updatedMap));
+      } catch {}
+      setSeatsByLeg((prev) => ({ ...prev, [activeLegIdx]: res }));
+      const freeSet = new Set<string>();
+      for (const coach of res.availability || []) {
+        for (const s of coach.seats || []) {
+          if (s.free) freeSet.add(`${coach.coach}/${s.label}`);
+        }
+      }
+      const defaultSeat = scenario?.defaultSeat || 'C2/12A';
+      const nextPick =
+        party === 1 && nextClassId === 'CC' && freeSet.has(defaultSeat)
+          ? [defaultSeat]
+          : [];
+      setSelectedByLeg((prev) => ({ ...prev, [activeLegIdx]: nextPick }));
+      const fallbackCoach =
+        (nextClassId === 'CC' && res.availability?.find((c) => c.coach === 'C2')?.coach) ||
+        res.availability?.[0]?.coach ||
+        'E1';
+      setActiveCoachByLeg((prev) => ({ ...prev, [activeLegIdx]: fallbackCoach }));
+    } catch (e: any) {
+      setClassError(e?.message || 'Could not load class seats. Try selecting the class again.');
+    } finally {
+      setChangingClass(false);
+    }
+  };
 
   const currentLeg = legs[activeLegIdx] || legs[0];
   const currentSeatsData = seatsByLeg[activeLegIdx];
+  const currentClassId =
+    currentSeatsData?.classId || classByLeg[activeLegIdx] || defaultClassId;
+  const currentClassObj =
+    classesList.find((c) => c.id === currentClassId) || classesList[classesList.length - 1];
+  const currentMultiplier =
+    currentSeatsData?.fareMultiplier ?? currentClassObj?.fareMultiplier ?? 1;
   const currentSelected = selectedByLeg[activeLegIdx] || [];
   const availability = currentSeatsData?.availability || [];
-  const activeCoach =
-    activeCoachByLeg[activeLegIdx] || availability[0]?.coach || 'C2';
   const coachObj =
-    availability.find((c) => c.coach === activeCoach) || availability[0];
+    availability.find((c) => c.coach === activeCoachByLeg[activeLegIdx]) || availability[0];
+  const activeCoach = coachObj?.coach || '';
 
   const setCoachForLeg = (coach: string) => {
     setActiveCoachByLeg((prev) => ({ ...prev, [activeLegIdx]: coach }));
   };
 
+  const [seatToast, setSeatToast] = useState<{ label: string; kind: 'add' | 'remove' } | null>(null);
+  const seatToastTimer = useRef<number | null>(null);
+  const announceSeat = (label: string, kind: 'add' | 'remove') => {
+    setSeatToast({ label, kind });
+    if (seatToastTimer.current) window.clearTimeout(seatToastTimer.current);
+    seatToastTimer.current = window.setTimeout(() => setSeatToast(null), 2200);
+  };
+  useEffect(
+    () => () => {
+      if (seatToastTimer.current) window.clearTimeout(seatToastTimer.current);
+    },
+    []
+  );
+
   const toggleSeat = (coach: string, label: string, free: boolean) => {
     if (!free) return;
     const full = `${coach}/${label}`;
+    const removing = party > 1 && (selectedByLeg[activeLegIdx] || []).includes(full);
+    announceSeat(label, removing ? 'remove' : 'add');
     setSelectedByLeg((prev) => {
       const existing = prev[activeLegIdx] || [];
       if (party === 1) {
@@ -292,6 +404,7 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
     legs.forEach((leg, idx) => {
       const chosen = selectedByLeg[idx] || [];
       const segments = seatsByLeg[idx]?.segments || [0];
+      const legClassId = seatsByLeg[idx]?.classId || classByLeg[idx] || defaultClassId;
       for (const full of chosen) {
         const sp = seatParts(full);
         if (!sp) continue;
@@ -304,6 +417,7 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
           arr: leg.arr,
           coach: sp.coach,
           seat: `${sp.row}${sp.letter}`,
+          classId: legClassId,
           segments,
           fare: leg.fare,
         });
@@ -317,384 +431,290 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
     navigate('/review');
   };
 
-  if (busy) {
+  if (busy || error || !currentSeatsData) {
     return (
-      <div className="card" style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>
-        Loading seat map…
+      <div className="wrap booking-page">
+        <header className="booking-heading">
+          <h1>Choose your seat{party > 1 ? 's' : ''}</h1>
+        </header>
+        <section className="booking-panel booking-empty" aria-busy={busy}>
+          {busy ? (
+            <>
+              <p role="status">Loading seat availability…</p>
+              <div className="booking-skeleton" aria-hidden="true" />
+            </>
+          ) : (
+            <>
+              <h2>Seats are unavailable</h2>
+              <p role="alert">{error || 'The seat map could not be loaded.'}</p>
+              <button type="button" className="btn-outline" onClick={() => navigate('/search')}>
+                Back to search
+              </button>
+            </>
+          )}
+        </section>
       </div>
     );
   }
-
-  if (error) {
-    return (
-      <div className="card" style={{ padding: 48, textAlign: 'center' }}>
-        <p style={{ color: '#8a1f1f', marginBottom: 16 }}>{error}</p>
-        <button className="btn-outline" onClick={() => navigate('/search')}>
-          Back to search
-        </button>
-      </div>
-    );
-  }
-
-  if (!currentSeatsData) return null;
 
   const rows = currentSeatsData.seatLayout?.rows || [11, 12, 13, 14];
-  const columns = ['A', 'B', '', 'C', 'D'];
-  const freeSeatsInCoach = (coachObj?.seats || []).filter((s) => s.free);
-  const railFare =
+  const layoutLetters = currentSeatsData.seatLayout?.letters || ['A', 'B', 'C', 'D'];
+  const aisleAfter = currentSeatsData.seatLayout?.aisleBetween?.[0] || layoutLetters[1];
+  const columns = layoutLetters.flatMap((letter) => letter === aisleAfter ? [letter, ''] : [letter]);
+  const windowLetters = currentSeatsData.seatLayout?.windows || ['A', 'D'];
+  const freeSeatsInCoach = (coachObj?.seats || []).filter((seat) => seat.free);
+  const selectedInCoach = currentSelected.filter((seat) => seat.startsWith(`${activeCoach}/`)).length;
+  const suggested = suggestBlock(availability, party);
+  const baseRailFare =
     typeof journey?.railFare === 'number'
       ? journey.railFare
       : typeof journey?.fare === 'number'
         ? journey.fare
-        : legs.reduce((sum, l) => sum + (l.fare || 0), 0);
+        : legs.reduce((sum, leg) => sum + (leg.fare || 0), 0);
+  const railFare = Math.round(
+    legs.reduce((sum, leg, idx) => {
+      const classId = seatsByLeg[idx]?.classId || classByLeg[idx] || defaultClassId;
+      const multiplier = classesList.find((travelClass) => travelClass.id === classId)?.fareMultiplier ?? 1;
+      return sum + (leg.fare || 0) * multiplier;
+    }, 0) || baseRailFare * currentMultiplier
+  );
 
   return (
-    <div className="wrap">
-      <style>{`
-        @media (min-width: 901px) {
-          .seat-picker-card { order: 2; }
-          .seat-summary-card { order: 1; }
-        }
-      `}</style>
-
-      <div style={{ marginBottom: 12 }}>
-        <div className="eyebrow">
-          {legs.length > 1
-            ? `Train ${activeLegIdx + 1} of ${legs.length} · ${currentLeg.serviceId}`
-            : `${currentLeg.serviceId} · Direct`}
-          {' / '}
-          {stationName(currentLeg.from)} to {stationName(currentLeg.to)}
-          {currentLeg.dep ? ` / ${currentLeg.dep}` : ''}
-        </div>
+    <div className="wrap booking-page">
+      <header className="booking-heading">
         <h1>Choose your seat{party > 1 ? 's' : ''}</h1>
-      </div>
+        <p>
+          {stationName(currentLeg.from)} to {stationName(currentLeg.to)}
+          {' · '}{currentLeg.serviceId}
+          {currentLeg.dep ? ` · Departs ${currentLeg.dep} IST` : ''}
+          {legs.length === 1 ? ' · Direct' : ''}
+        </p>
+      </header>
 
       {legs.length > 1 && (
-        <div
-          className="card"
-          style={{ padding: '12px 16px', marginBottom: 16 }}
-          role="region"
-          aria-label="Connecting train legs"
-        >
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            {legs.map((leg, idx) => {
-              const chosen = selectedByLeg[idx] || [];
-              const isCurrent = idx === activeLegIdx;
-              return (
-                <button
-                  key={`${leg.serviceId}-${idx}`}
-                  type="button"
-                  onClick={() => setActiveLegIdx(idx)}
-                  aria-current={isCurrent ? 'step' : undefined}
-                  className={isCurrent ? 'btn' : 'btn-outline'}
-                  style={{ flex: '1 1 220px', justifyContent: 'space-between', padding: '10px 14px' }}
-                >
-                  <span>
-                    Train {idx + 1} of {legs.length}: {leg.serviceId} ({stationName(leg.from)} →{' '}
-                    {stationName(leg.to)})
-                  </span>
-                  <span style={{ fontWeight: 800 }}>
-                    {chosen.length === party ? chosen.join(', ') : `Pick ${party}`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+        <div className="booking-leg-picker" role="group" aria-label="Connecting trains">
+          {legs.map((leg, idx) => {
+            const count = (selectedByLeg[idx] || []).length;
+            return (
+              <button
+                key={`${leg.serviceId}-${idx}`}
+                type="button"
+                className="booking-choice"
+                onClick={() => setActiveLegIdx(idx)}
+                disabled={changingClass}
+                aria-current={idx === activeLegIdx ? 'step' : undefined}
+              >
+                <strong>Train {idx + 1} of {legs.length} · {leg.serviceId}</strong>
+                <span>{stationName(leg.from)} to {stationName(leg.to)}</span>
+                <small>{count} of {party} seats selected</small>
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {conflictNotice && (
-        <div className="status warn" role="alert" style={{ marginBottom: 16 }}>
-          {conflictNotice}
-        </div>
-      )}
+      {conflictNotice && <p className="status warn booking-notice" role="alert">{conflictNotice}</p>}
 
-      <div className="grid">
-        {/* Seat picker FIRST in DOM so mobile places it at the top with no clipped right column */}
-        <section className="card card-body seat-picker-card" aria-label="Coach and seat picker">
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'baseline',
-              gap: 12,
-              flexWrap: 'wrap',
-              marginBottom: 10,
-            }}
-          >
-            <h2>Choose a coach</h2>
-            <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-              {availability.length} coaches · open {activeCoach}
-            </span>
-          </div>
-
-          <img
-            src="/art/train.png"
-            alt="Illustrative four-car bullet train"
-            style={{
-              width: '100%',
-              height: 'auto',
-              display: 'block',
-              objectFit: 'contain',
-              marginBottom: 4,
-            }}
-          />
-
-          <div className="strip" role="group" aria-label="Select coach">
-            {availability.map((coach) => {
-              const isSelectedCoach = coach.coach === activeCoach;
-              const selectedCount = currentSelected.filter((s) =>
-                s.startsWith(`${coach.coach}/`)
-              ).length;
-              const freeCount = coach.seats.filter((s) => s.free).length;
-              return (
+      <div className="booking-grid">
+        <section className="booking-panel booking-panel-stack" aria-label="Class, coach and seat selection">
+          <div className="booking-section">
+            <div className="booking-section-heading">
+              <h2>Travel class</h2>
+              {changingClass && <span role="status">Loading class seats…</span>}
+            </div>
+            {classError && <p className="status error booking-notice" role="alert">{classError}</p>}
+            <div className="booking-class-options" role="group" aria-label="Travel class">
+              {classesList.map((travelClass) => (
                 <button
-                  key={coach.coach}
+                  key={travelClass.id}
                   type="button"
-                  aria-pressed={isSelectedCoach}
-                  className={isSelectedCoach ? 'selected' : ''}
-                  onClick={() => setCoachForLeg(coach.coach)}
-                  aria-label={`Coach ${coach.coach}, ${freeCount} free${
-                    selectedCount > 0 ? `, ${selectedCount} selected` : ''
-                  }`}
-                  style={{
-                    border: '1px solid var(--border-strong)',
-                    padding: '8px 4px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 2,
+                  className="booking-choice"
+                  aria-pressed={travelClass.id === currentClassId}
+                  disabled={changingClass}
+                  onClick={() => {
+                    if (travelClass.id !== currentClassId) void handleClassChange(travelClass.id);
                   }}
                 >
-                  <span style={{ fontWeight: 800, fontSize: 15 }}>{coach.coach}</span>
-                  <span style={{ fontSize: 11, opacity: 0.85 }}>
-                    {selectedCount > 0 ? `${selectedCount} picked` : `${freeCount} free`}
-                  </span>
+                  <strong>{travelClass.name}</strong>
+                  <span>{travelClass.id} · {travelClass.fareMultiplier}× fare</span>
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr 0.45fr 1fr 1fr',
-              gap: 8,
-              maxWidth: 400,
-              margin: '12px auto 0',
-              textAlign: 'center',
-              fontSize: 12,
-              color: 'var(--text-muted)',
-              fontWeight: 600,
-            }}
-            aria-hidden="true"
-          >
-            <span>Window</span>
-            <span />
-            <span>Aisle</span>
-            <span />
-            <span>Window</span>
-          </div>
-
-          <div
-            className="seatgrid"
-            role="group"
-            aria-label={`Seats in Coach ${activeCoach}`}
-          >
-            {rows.map((row) =>
-              columns.map((letter) => {
-                if (!letter) {
-                  return (
-                    <small
-                      key={`aisle-${row}`}
-                      aria-hidden="true"
-                      style={{ color: 'var(--text-muted)', fontWeight: 700, fontSize: 13 }}
-                    >
-                      {row}
-                    </small>
-                  );
-                }
-                const label = `${row}${letter}`;
-                const seatInfo = coachObj?.seats.find((s) => s.label === label);
-                const free = seatInfo ? seatInfo.free : false;
-                const full = `${activeCoach}/${label}`;
-                const chosen = currentSelected.includes(full);
-                const isWindow = letter === 'A' || letter === 'D';
-                return (
-                  <button
-                    key={full}
-                    type="button"
-                    disabled={!free}
-                    aria-pressed={chosen}
-                    aria-label={`Coach ${activeCoach}, Seat ${label}, ${
-                      isWindow ? 'Window' : 'Aisle'
-                    }, ${chosen ? 'Selected' : free ? 'Available' : 'Taken'}`}
-                    onClick={() => toggleSeat(activeCoach, label, free)}
-                    style={
-                      !free
-                        ? {
-                            background: '#e3e8e4',
-                            color: '#7b8480',
-                            textDecoration: 'line-through',
-                            cursor: 'not-allowed',
-                          }
-                        : undefined
-                    }
-                  >
-                    {label}
-                  </button>
-                );
-              })
+          <div className="booking-section" aria-busy={changingClass}>
+            <div className="booking-section-heading">
+              <h2>Choose a coach</h2>
+              <span>{availability.length} coaches · {currentClassId}</span>
+            </div>
+            {availability.length > 0 ? (
+              <CoachPicker
+                coaches={availability}
+                activeCoach={activeCoach}
+                selectedSeats={currentSelected}
+                onSelect={setCoachForLeg}
+                disabled={changingClass}
+              />
+            ) : (
+              <p className="status warn">This class has no available coaches. Try another class.</p>
             )}
           </div>
 
-          <div className="seat-legend" style={{ justifyContent: 'center', marginTop: 12 }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <span
-                className="dot"
-                style={{ background: 'var(--amber)', border: '1px solid #b37910' }}
-              />
-              Gold = selected
-            </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <span
-                className="dot"
-                style={{ background: '#e3e8e4', border: '1px solid var(--border-strong)' }}
-              />
-              <span style={{ textDecoration: 'line-through' }}>Crossed-out</span> = taken
-            </span>
-          </div>
+          {coachObj && (
+            <div className="booking-section" aria-busy={changingClass}>
+              <div className="booking-section-heading">
+                <h2>Coach {activeCoach} seats</h2>
+                <span>{selectedInCoach} selected in this coach</span>
+              </div>
+              {seatToast && (
+                <div
+                  key={`${seatToast.label}-${seatToast.kind}`}
+                  className={`seat-toast is-${seatToast.kind}`}
+                  role="status"
+                >
+                  <span className="seat-toast-icon" aria-hidden="true">
+                    {seatToast.kind === 'add' ? '✓' : '↺'}
+                  </span>
+                  <span>
+                    Seat <strong>{seatToast.label}</strong>{' '}
+                    {seatToast.kind === 'add' ? 'selected' : 'released'}
+                  </span>
+                </div>
+              )}
+              {party > 1 && currentSelected.length === 0 && (
+                <div className="booking-group-option">
+                  <p>{suggested ? 'A group of seats is available in the same row.' : 'Choose seats individually. No adjacent block is available.'}</p>
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    onClick={selectSuggested}
+                    disabled={!suggested || changingClass}
+                  >
+                    Select suggested adjacent block
+                  </button>
+                </div>
+              )}
 
-          {party > 1 && currentSelected.length === 0 && (
-            <div className="status warn" style={{ textAlign: 'center', marginTop: 12 }}>
-              Pick {party} seats, or{' '}
-              <button
-                type="button"
-                className="btn-outline"
-                style={{ padding: '4px 10px', fontSize: 13, marginLeft: 6 }}
-                onClick={selectSuggested}
-                disabled={!suggestBlock(availability, party)}
-              >
-                Select suggested adjacent block
-              </button>
+              <div className="booking-seat-map">
+                <div className="booking-seat-legend" aria-label="Seat legend">
+                  <span><i className="booking-seat-key" aria-hidden="true" /> Available</span>
+                  <span><i className="booking-seat-key is-selected" aria-hidden="true" /> Selected</span>
+                  <span><i className="booking-seat-key is-taken" aria-hidden="true" /> Taken</span>
+                </div>
+                <div className="booking-seat-grid" style={{ gridTemplateColumns: columns.map((letter) => letter ? "minmax(0, 1fr)" : "minmax(2rem, .65fr)").join(" ") }} role="group" aria-label={`Seats in Coach ${activeCoach}`}>
+                  {columns.map((letter) => (
+                    <small key={letter || 'aisle'} className="booking-seat-column" aria-hidden="true">
+                      {!letter ? 'Aisle' : windowLetters.includes(letter) ? 'Window' : ''}
+                    </small>
+                  ))}
+                  {rows.flatMap((row) =>
+                    columns.map((letter) => {
+                      if (!letter) return <small key={`aisle-${row}`} className="booking-aisle" aria-hidden="true">{row}</small>;
+                      const label = `${row}${letter}`;
+                      const full = `${activeCoach}/${label}`;
+                      const free = coachObj.seats.some((seat) => seat.label === label && seat.free);
+                      const chosen = currentSelected.includes(full);
+                      const position = windowLetters.includes(letter) ? 'Window' : 'Aisle';
+                      return (
+                        <button
+                          key={full}
+                          type="button"
+                          className={`booking-seat${free ? '' : ' is-taken'}`}
+                          disabled={!free || changingClass}
+                          aria-pressed={chosen}
+                          aria-label={`Coach ${activeCoach}, Seat ${label}, ${position}, ${chosen ? 'Selected' : free ? 'Available' : 'Taken'}`}
+                          onClick={() => toggleSeat(activeCoach, label, free)}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div className="field booking-seat-list">
+                <label htmlFor="keyboard-seat-select">Keyboard seat list</label>
+                <select
+                  id="keyboard-seat-select"
+                  value={party === 1 ? currentSelected.find((seat) => seat.startsWith(`${activeCoach}/`)) || '' : ''}
+                  disabled={freeSeatsInCoach.length === 0 || changingClass}
+                  onChange={(event) => {
+                    const seat = seatParts(event.target.value);
+                    if (seat) toggleSeat(seat.coach, `${seat.row}${seat.letter}`, true);
+                  }}
+                >
+                  <option value="">{freeSeatsInCoach.length ? `Choose available seat in ${activeCoach}…` : `No available seats in ${activeCoach}`}</option>
+                  {freeSeatsInCoach.map((seat) => {
+                    const full = `${activeCoach}/${seat.label}`;
+                    return (
+                      <option key={full} value={full}>
+                        {seat.label} ({seat.window ? 'Window' : 'Aisle'}){currentSelected.includes(full) ? ' · selected' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
             </div>
           )}
+        </section>
 
-          {/* Accessible keyboard seat picker list */}
-          <div
-            style={{
-              marginTop: 16,
-              paddingTop: 14,
-              borderTop: '1px solid var(--border-soft)',
-              display: 'flex',
-              gap: 10,
-              alignItems: 'center',
-              flexWrap: 'wrap',
-            }}
-          >
-            <label
-              htmlFor="keyboard-seat-select"
-              style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-muted)' }}
-            >
-              Keyboard seat list ({activeCoach}):
-            </label>
-            <select
-              id="keyboard-seat-select"
-              value={
-                currentSelected.find((s) => s.startsWith(`${activeCoach}/`)) || ''
-              }
-              onChange={(e) => {
-                const val = e.target.value;
-                if (!val) return;
-                const sp = seatParts(val);
-                if (sp) toggleSeat(sp.coach, `${sp.row}${sp.letter}`, true);
-              }}
-              style={{ flex: '1 1 180px', minHeight: 44 }}
-            >
-              <option value="">Choose available seat in {activeCoach}…</option>
-              {freeSeatsInCoach.map((s) => {
-                const full = `${activeCoach}/${s.label}`;
+        <aside className="booking-panel booking-summary" aria-labelledby="seat-summary-title">
+          <div className="booking-summary-banner">
+            <h2 id="seat-summary-title">Seat summary</h2>
+            <p>{party} adult{party > 1 ? 's' : ''} · {currentClassObj?.name || currentClassId}</p>
+          </div>
+          <div className="booking-summary-body">
+            <div className="booking-selection" aria-live="polite">
+              <strong>{currentSelected.length ? currentSelected.join(', ') : 'No seats selected'}</strong>
+              <span>
+                {currentSelected.length === 1
+                  ? `${windowLetters.includes(currentSelected[0].slice(-1)) ? 'Window' : 'Aisle'} seat`
+                  : `${currentSelected.length} of ${party} selected for this train`}
+              </span>
+            </div>
+            <dl className="booking-facts">
+              {legs.map((leg, idx) => {
+                const picks = selectedByLeg[idx] || [];
                 return (
-                  <option key={full} value={full}>
-                    {s.label} ({s.window ? 'Window' : 'Aisle'})
-                  </option>
+                  <div key={`${leg.serviceId}-${idx}`}>
+                    <dt><strong>{leg.serviceId}</strong> · {stationName(leg.from)} to {stationName(leg.to)}</dt>
+                    <dd>{picks.length > 0 ? picks.join(', ') : 'Pending'}</dd>
+                  </div>
                 );
               })}
-            </select>
-          </div>
-        </section>
-
-        {/* Summary card with /art/interior.png beside the seat picker on desktop */}
-        <section className="card card-body seat-summary-card" aria-label="Selected seat summary">
-          <img
-            src="/art/interior.png"
-            alt="Illustrative two-by-two carriage interior"
-            style={{
-              width: '100%',
-              height: 'auto',
-              borderRadius: 12,
-              marginBottom: 14,
-              display: 'block',
-            }}
-          />
-          <div className="eyebrow">Carriage summary</div>
-          <h2>
-            Coach {activeCoach} ·{' '}
-            {currentSelected.length > 0 ? currentSelected.join(', ') : 'No seat selected'}
-          </h2>
-          <p style={{ fontSize: 14, marginBottom: 12 }}>
-            {currentSelected.length > 0
-              ? `${
-                  'AD'.includes(currentSelected[0].slice(-1)) ? 'Window' : 'Aisle'
-                } seat · `
-              : ''}
-            {party} adult{party > 1 ? 's' : ''} · Rail fare {fmtFare(railFare)}
-          </p>
-
-          <div className="breakdown" style={{ marginBottom: 14 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
-              Passenger &amp; legs
+            </dl>
+            <div className="booking-total">
+              <span>Rail fare per adult{currentMultiplier !== 1 ? ` · ${currentMultiplier}× class fare` : ''}</span>
+              <strong className="tabular">{fmtFare(railFare)}</strong>
             </div>
-            {legs.map((leg, idx) => {
-              const picks = selectedByLeg[idx] || [];
-              return (
-                <div className="breakdown-row" key={`${leg.serviceId}-${idx}`}>
-                  <span>
-                    {leg.serviceId} ({stationName(leg.from)} → {stationName(leg.to)})
-                  </span>
-                  <strong style={{ color: picks.length === party ? 'var(--teal)' : 'var(--text-muted)' }}>
-                    {picks.length > 0 ? picks.join(', ') : 'Pending'}
-                  </strong>
-                </div>
-              );
-            })}
-          </div>
-
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            {legs.length > 1 && activeLegIdx > 0 && (
+            <div className="booking-actions">
               <button
                 type="button"
-                className="btn-outline"
-                onClick={() => setActiveLegIdx((i) => Math.max(0, i - 1))}
-                style={{ flex: '1 1 130px' }}
+                className="btn"
+                disabled={changingClass || (isLastLeg ? !allLegsComplete : !currentLegComplete)}
+                onClick={handleContinue}
               >
-                ← Train {activeLegIdx} of {legs.length}
+                {isLastLeg ? 'Continue to review' : `Next train (${activeLegIdx + 2} of ${legs.length})`}
               </button>
-            )}
-            <button
-              type="button"
-              className="btn"
-              disabled={!isLastLeg ? !currentLegComplete : !allLegsComplete}
-              onClick={handleContinue}
-              style={{ flex: '2 1 180px' }}
-            >
-              {!isLastLeg
-                ? `Next: Train ${activeLegIdx + 2} of ${legs.length} →`
-                : 'Continue to review →'}
-            </button>
+              {legs.length > 1 && activeLegIdx > 0 && (
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => setActiveLegIdx((idx) => Math.max(0, idx - 1))}
+                  disabled={changingClass}
+                >
+                  Back to train {activeLegIdx}
+                </button>
+              )}
+              <p>
+                {currentSelected.length < party
+                  ? `Select ${party - currentSelected.length} more ${party - currentSelected.length === 1 ? 'seat' : 'seats'} to continue.`
+                  : isLastLeg && !allLegsComplete ? 'Finish selecting seats for your other train.' : null}
+              </p>
+            </div>
           </div>
-        </section>
+        </aside>
       </div>
     </div>
   );

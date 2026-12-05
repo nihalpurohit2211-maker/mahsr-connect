@@ -3,7 +3,20 @@
  * Matches server.js endpoints, tonight/production.md, and tonight/demo.json.
  */
 
-export type StationCode = 'B' | 'S' | 'A' | (string & {});
+export type StationCode =
+  | 'M'
+  | 'THN'
+  | 'VIR'
+  | 'BSR'
+  | 'VAP'
+  | 'BLM'
+  | 'SRT'
+  | 'BRC'
+  | 'VDD'
+  | 'AND'
+  | 'ADI'
+  | 'SBR'
+  | (string & {});
 
 export type RailType = 'bullet' | 'regular';
 export type SearchMode = 'bullet' | 'regular' | 'both' | 'mixed';
@@ -68,6 +81,14 @@ export interface SeatLayout {
   windows: string[];
 }
 
+export interface ClassInfo {
+  id: 'EC' | 'CC';
+  name: string;
+  formation: string[];
+  seatLayout: SeatLayout;
+  fareMultiplier: number;
+}
+
 export interface Scenario {
   date: string;
   zone: string;
@@ -76,6 +97,8 @@ export interface Scenario {
   minimumInterchangeMinutes: number;
   services: RailService[];
   defaultService: string;
+  classes?: ClassInfo[];
+  defaultClass?: string;
   formation: string[];
   initialPlatform: number;
   platformZoneOrder: Record<string, string[]>;
@@ -138,7 +161,8 @@ export interface FeederSummary {
 }
 
 export interface JourneyOption {
-  id: string;
+  id?: string;
+  journeyId?: string;
   legs: JourneyLeg[];
   dep: string;
   arr: string;
@@ -153,6 +177,30 @@ export interface JourneyOption {
   summary?: string;
   firstMile?: FeederSummary;
   lastMile?: FeederSummary;
+  firstMileOption?: {
+    mode?: string;
+    fare?: number;
+    leaveBy?: string;
+    arriveEntrance?: string;
+    boardingOpens?: string;
+    boardingCloses?: string;
+    walkMinutes?: number;
+    pickupMinutes?: number;
+    driveMinutes?: number;
+    bufferMinutes?: number;
+    reachable?: boolean;
+  };
+  lastMileOption?: {
+    mode?: string;
+    fare?: number;
+    homeArrival?: string;
+    readyAtBay?: string;
+    nextDeparture?: string | null;
+    rideMinutes?: number;
+    walkHomeMinutes?: number;
+    pickupMinutes?: number;
+    driveMinutes?: number;
+  };
   withinBudget?: boolean;
   budgetNote?: string;
 }
@@ -164,7 +212,7 @@ export interface SearchResponse {
   mode: string;
   count: number;
   journeys: JourneyOption[];
-  excluded?: Array<{ id: string; reason: string }>;
+  excluded?: Array<{ id?: string; journeyId?: string; services?: string[]; reason: string; detail?: string; planningOnly?: boolean; capacity?: number }>;
 }
 
 export interface SeatInfo {
@@ -183,6 +231,10 @@ export interface CoachAvailability {
 
 export interface SeatsResponse {
   runId: string;
+  date?: string;
+  classId?: 'EC' | 'CC' | string;
+  className?: string;
+  fareMultiplier?: number;
   from: StationCode;
   to: StationCode;
   segments: number[];
@@ -196,6 +248,11 @@ export interface HoldSeatSpec {
   segmentIndex: number;
   coach: string;
   seat: string;
+  classId?: string;
+  from?: string;
+  to?: string;
+  dep?: string;
+  arr?: string;
 }
 
 export interface HoldRequest {
@@ -205,6 +262,7 @@ export interface HoldRequest {
   ownerSession: string;
   ttlMinutes?: number;
   idempotencyKey?: string;
+  date?: string;
 }
 
 export interface HoldResponse {
@@ -249,6 +307,7 @@ export interface BookingLeg {
   arr?: string;
   coach: string;
   seat: string;
+  classId?: string;
   fare?: number;
 }
 
@@ -287,6 +346,31 @@ export interface TripEventsResponse {
   count: number;
 }
 
+export interface StationTimelineStop {
+  code: StationCode;
+  name: string;
+  arr: string | null;
+  dep: string | null;
+  distanceFromStart: number;
+  status: 'passed' | 'current' | 'upcoming';
+}
+
+export interface OnboardProgress {
+  status: 'pre_boarding' | 'onboard' | 'arrived' | string;
+  section: string;
+  nextStop: string;
+  nextStopId: StationCode;
+  eta: string;
+  delayedEta: string;
+  progressPct: number;
+  speedKmh?: number;
+  maxSpeedKmh?: number;
+  distanceTravelledKm?: number;
+  distanceRemainingKm?: number;
+  corridorLengthKm?: number;
+  stationTimeline?: StationTimelineStop[];
+}
+
 export interface TripSnapshot {
   tripId: string;
   bookingId: string;
@@ -304,6 +388,16 @@ export interface TripSnapshot {
   connectionUnavailable?: boolean;
   date: string;
   clock?: string;
+  qrData?: string;
+  hmacSignature?: string;
+  onboardProgress?: OnboardProgress | null;
+}
+
+export interface VerifyTicketResponse {
+  valid: boolean;
+  bookingId?: string;
+  verifiedAt?: number;
+  error?: string;
 }
 
 export interface DemoEventRequest {
@@ -337,8 +431,20 @@ export interface GuideRequest {
 export interface GuideResponse {
   answer: any;
   followups: string[];
+  followup?: string | null;
   spoken: string;
   provider?: string;
+  parsedFields?: {
+    from?: string;
+    to?: string;
+    date?: string;
+    mode?: string;
+    party?: number;
+    classId?: string;
+    budget?: number | null;
+    sort?: string;
+    stepFree?: boolean;
+  };
 }
 
 export interface DemoState {

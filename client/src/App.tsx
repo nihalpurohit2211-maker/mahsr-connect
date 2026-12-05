@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useApp } from './context/AppContext';
-import { LANG_LABELS, type Lang } from './i18n/translations';
+import { DEMO_SEQUENCE, useApp } from './context/AppContext';
 import Home from './pages/Home';
 import Search from './pages/Search';
 import HelpMePlan from './pages/HelpMePlan';
@@ -14,7 +13,13 @@ import Onboard from './pages/Onboard';
 import Arrival from './pages/Arrival';
 import Guide from './pages/Guide';
 import Login from './pages/Login';
-import DemoControls from './components/DemoControls';
+import Dashboard from './pages/Dashboard';
+import History from './pages/History';
+import Settings from './pages/Settings';
+import Notifications from './pages/Notifications';
+import Support from './pages/Support';
+import Navbar from './components/Navbar';
+import { SettingsModal } from './components/SettingsModal';
 
 type Route = { path: string; component: React.ComponentType<any> };
 
@@ -38,6 +43,11 @@ const ROUTES: Route[] = [
   { path: '/arrival/:id', component: Arrival },
   { path: '/guide', component: Guide },
   { path: '/login', component: Login },
+  { path: '/dashboard', component: Dashboard },
+  { path: '/history', component: History },
+  { path: '/settings', component: Settings },
+  { path: '/notifications', component: Notifications },
+  { path: '/support', component: Support },
 ];
 
 function resolve(pathname: string) {
@@ -53,8 +63,26 @@ function resolve(pathname: string) {
 }
 
 function pageSummary(pathname: string, tripId: string | null, platform: number, zone: string, delayMinutes: number): string {
-  if (pathname === '/' || pathname === '/search') {
+  if (pathname === '/') {
+    return 'Welcome to MAHSR Connect. Plan a journey on the Mumbai Ahmedabad corridor, compare bullet and regular trains, and see door to door fares.';
+  }
+  if (pathname === '/search') {
     return 'Find a train between Boisar, Surat, and Ahmedabad. Choose your date, rail mode, and home or onward travel.';
+  }
+  if (pathname === '/dashboard') {
+    return 'Your travel dashboard. Journey statistics, badges, next trip, notifications and quick actions.';
+  }
+  if (pathname === '/history') {
+    return 'Your journey history. Filter completed, upcoming, active and cancelled journeys, then open a live trip or ticket.';
+  }
+  if (pathname === '/settings') {
+    return 'Settings. Change theme, reduce motion, notification preferences, journey defaults and privacy options.';
+  }
+  if (pathname === '/notifications') {
+    return 'Notifications. Journey events, platform changes, delays and first run tips.';
+  }
+  if (pathname === '/support') {
+    return 'Raise an issue. Choose a category, dictate or type your complaint, and prepare an email draft to send from your own email app.';
   }
   if (pathname === '/plan' || pathname === '/guide') {
     return 'Assisted planning and voice guide. Type a plain-language request or tap a question chip.';
@@ -84,22 +112,87 @@ function pageSummary(pathname: string, tripId: string | null, platform: number, 
 }
 
 export default function App() {
-  const { ready, activeTripId, demoState, speak, stopSpeaking, speaking, ttsSupported, lang, setLang, t, user } = useApp();
-  const [pathname, setPathname] = useState(window.location.pathname);
+  const {
+    ready,
+    activeTripId,
+    demoState,
+    demoActions,
+    speak,
+    stopSpeaking,
+    speaking,
+    ttsSupported,
+    lang,
+    t,
+  } = useApp();
+  const [location, setLocation] = useState(() => ({
+    pathname: window.location.pathname,
+    search: window.location.search,
+  }));
+  const { pathname, search } = location;
   const mainRef = useRef<HTMLElement>(null);
   const isFirstRender = useRef(true);
+  const demoStepRunning = useRef(false);
+  const [demoError, setDemoError] = useState('');
+  const [demoPulse, setDemoPulse] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const fullDemo = new URLSearchParams(search).get('demo') === 'full';
 
   const navigate = useCallback((to: string) => {
     window.history.pushState({}, '', to);
-    setPathname(window.location.pathname);
+    setLocation({ pathname: window.location.pathname, search: window.location.search });
     window.scrollTo(0, 0);
   }, []);
 
   useEffect(() => {
-    const onPop = () => setPathname(window.location.pathname);
+    const onPop = () => setLocation({ pathname: window.location.pathname, search: window.location.search });
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  const focusSearch = useCallback(() => {
+    if (window.location.pathname !== '/search') {
+      navigate('/search');
+    }
+    window.setTimeout(() => {
+      const target = document.querySelector<HTMLElement>('#search-from');
+      target?.focus();
+      target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 120);
+  }, [navigate]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        focusSearch();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [focusSearch]);
+
+  useEffect(() => {
+    if (!ready || !fullDemo || !pathname.startsWith('/ticket/') || !activeTripId || demoError) return;
+    if (decodeURIComponent(pathname.slice('/ticket/'.length)) !== activeTripId) return;
+    if (demoState.stageIndex >= DEMO_SEQUENCE.length) return;
+    if (demoStepRunning.current) return;
+    const timer = window.setTimeout(async () => {
+      demoStepRunning.current = true;
+      try {
+        await demoActions.nextEvent(activeTripId);
+      } catch (error) {
+        setDemoError(error instanceof Error ? error.message : 'Demo sequence failed');
+      } finally {
+        demoStepRunning.current = false;
+        setDemoPulse((pulse) => pulse + 1);
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [ready, pathname, fullDemo, activeTripId, demoState.stageIndex, demoActions, demoError, demoPulse]);
 
   useEffect(() => {
     if (!ready) return;
@@ -115,23 +208,27 @@ export default function App() {
       }
       target.focus({ preventScroll: true });
     }
-  }, [pathname, ready]);
+  }, [pathname, search, ready]);
 
   if (!ready) return null;
 
   const { Component, params } = resolve(pathname);
-  const tripId = activeTripId || sessionStorage.getItem('mahsr_booking_id');
+  const tripId = activeTripId;
   const tripHref = tripId ? `/trip/${tripId}` : '/trip';
 
-  const isSearchActive = pathname === '/' || pathname === '/search' || pathname === '/results';
+  const isSearchActive = ['/', '/search', '/results', '/seat', '/review'].includes(pathname);
   const isPlanActive = pathname === '/plan' || pathname === '/guide';
-  const isTripActive =
-    pathname.startsWith('/trip') ||
-    pathname.startsWith('/station') ||
-    pathname.startsWith('/onboard') ||
-    pathname.startsWith('/arrival') ||
-    pathname.startsWith('/ticket');
-  const isFullBleedSearch = pathname === '/' || pathname === '/search';
+  const isFullBleedSearch = pathname === '/search';
+  const bookingSteps = [
+    { path: '/results', label: t('booking.trains') },
+    { path: '/seat', label: t('booking.seats') },
+    { path: '/review', label: t('booking.review') },
+    { path: '/ticket', label: t('booking.ticket') },
+  ];
+  const bookingStep = bookingSteps.findIndex(({ path }) => pathname === path || pathname.startsWith(path + '/'));
+  const pageKey = `${pathname}${
+    pathname === '/results' || pathname === '/search' ? search : ''
+  }`;
 
   const handleVoiceToggle = () => {
     if (!ttsSupported) {
@@ -159,179 +256,50 @@ export default function App() {
         Skip to content
       </a>
 
-      <header className="header">
-        <a
-          href="/search"
-          className="brand"
-          onClick={(e) => {
-            e.preventDefault();
-            navigate('/search');
-          }}
-        >
-          <svg viewBox="0 0 38 22" width="38" height="22" aria-hidden="true">
-            <path
-              fill="#00665F"
-              d="M2 16C13 12 22 2 33 5c2.5.8 4 3 4.5 6.5-8-4.5-15-4-23 0L3 18Z"
-            />
-            <path
-              fill="#F7B53B"
-              d="M4 20c12-3 19-11 31-8-8.5-.5-14.5 6.5-24 8Z"
-            />
-          </svg>
-          <span>MAHSR Connect</span>
-        </a>
+      <Navbar
+        navigate={navigate}
+        pathname={pathname}
+        tripHref={tripHref}
+        speaking={speaking}
+        onVoiceToggle={handleVoiceToggle}
+        onOpenSettings={() => setSettingsOpen(true)}
+        activeTripId={activeTripId}
+      />
 
-        <span
-          className="sample-pill hide-on-phone"
-          style={{
-            fontSize: 12,
-            fontWeight: 600,
-            color: 'var(--text-muted)',
-            background: 'var(--bg)',
-            border: '1px solid var(--border)',
-            borderRadius: 999,
-            padding: '2px 10px',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {t('nav.sampleJourney')}
-        </span>
-
-        <nav className="nav" aria-label="Primary navigation">
-          <a
-            href="/search"
-            className={`nav-link hide-on-phone ${isSearchActive ? 'active' : ''}`}
-            aria-current={isSearchActive ? 'page' : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              navigate('/search');
-            }}
-          >
-            {t('nav.findTrain')}
-          </a>
-          <a
-            href="/plan"
-            className={`nav-link hide-on-phone ${isPlanActive ? 'active' : ''}`}
-            aria-current={isPlanActive ? 'page' : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              navigate('/plan');
-            }}
-          >
-            {t('nav.helpPlan')}
-          </a>
-          <a
-            href={tripHref}
-            className={`nav-link hide-on-phone ${isTripActive ? 'active' : ''}`}
-            aria-current={isTripActive ? 'page' : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              navigate(tripHref);
-            }}
-          >
-            {t('nav.myTrip')}
-          </a>
-
-          <button
-            type="button"
-            className="nav-link utility"
-            onClick={handleVoiceToggle}
-            aria-pressed={speaking}
-            title={speaking ? 'Stop voice guide' : 'Read current page summary aloud'}
-            style={{ gap: 6 }}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              {speaking ? (
-                <line x1="23" y1="9" x2="17" y2="15" />
-              ) : (
-                <>
-                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                </>
-              )}
-            </svg>
-            <span>{speaking ? 'Stop voice' : t('nav.voiceGuide')}</span>
-          </button>
-
-          <DemoControls tripId={tripId || undefined} navigate={navigate} />
-        </nav>
-
-        <div className="header-right" style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-          <button
-            type="button"
-            className="user-chip-btn"
-            onClick={() => navigate('/login')}
-            aria-label={user ? `Account: ${user.name}` : 'Sign in with Google Demo'}
-            title={user ? `${user.name} (${user.email})` : 'Sign in with Google (Demo)'}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              minHeight: 44,
-              padding: '4px 10px',
-              borderRadius: 999,
-              border: '1px solid var(--border)',
-              background: user ? 'var(--teal-soft)' : '#fff',
-              color: user ? 'var(--teal-dark)' : 'var(--navy)',
-              fontSize: 12.5,
-              fontWeight: 700,
-              gap: 6,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {user ? (
-              <>
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: 22,
-                    height: 22,
-                    borderRadius: '50%',
-                    background: 'var(--teal)',
-                    color: '#fff',
-                    display: 'inline-grid',
-                    placeItems: 'center',
-                    fontSize: 11,
-                    fontWeight: 800,
-                  }}
-                >
-                  {user.initials}
-                </span>
-                <span className="hide-on-phone">{user.name.split(' ')[0]}</span>
-              </>
-            ) : (
-              <span>Sign in</span>
-            )}
-          </button>
-          <select
-            className="lang-select"
-            aria-label="Language"
-            value={lang}
-            onChange={(e) => setLang(e.target.value as Lang)}
-          >
-            {(Object.keys(LANG_LABELS) as Lang[]).map((code) => (
-              <option key={code} value={code}>
-                {code === 'en' ? LANG_LABELS[code].code : LANG_LABELS[code].name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </header>
-
-      <style>{`
-        @media (max-width: 720px) {
-          .hide-on-phone { display: none !important; }
-          .nav { width: auto !important; justify-content: flex-end !important; }
-        }
-      `}</style>
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       <main
         ref={mainRef}
         id="main-content"
         tabIndex={-1}
-        style={isFullBleedSearch ? { maxWidth: 'none', padding: 0 } : undefined}
+        className={isFullBleedSearch ? 'main-full-bleed' : undefined}
       >
-        <Component {...params} navigate={navigate} />
+        {demoError && <div className="status error" role="alert">{demoError}</div>}
+        {bookingStep >= 0 && (
+          <ol className="booking-progress" aria-label={t('booking.progress')}>
+            {bookingSteps.map((step, index) => {
+              const done = index < bookingStep;
+              return (
+                <li
+                  key={step.path}
+                  aria-current={index === bookingStep ? 'step' : undefined}
+                  className={done ? 'is-complete' : undefined}
+                >
+                  <span className="booking-step-index" aria-hidden="true">
+                    {done ? '✓' : index + 1}
+                  </span>
+                  <span className="booking-step-label">
+                    {step.label}
+                    <small aria-hidden="true">{index + 1}/{bookingSteps.length}</small>
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        <div key={pageKey} className="page-transition">
+          <Component {...params} navigate={navigate} />
+        </div>
       </main>
 
       <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
@@ -365,19 +333,21 @@ export default function App() {
           <span>{t('nav.helpPlan')}</span>
         </a>
         <a
-          href={tripHref}
-          className={isTripActive ? 'active' : ''}
-          aria-current={isTripActive ? 'page' : undefined}
+          href="/dashboard"
+          className={pathname === '/dashboard' ? 'active' : ''}
+          aria-current={pathname === '/dashboard' ? 'page' : undefined}
           onClick={(e) => {
             e.preventDefault();
-            navigate(tripHref);
+            navigate('/dashboard');
           }}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="16" rx="2" />
-            <path d="M3 10h18" />
+            <rect x="3" y="3" width="7" height="9" rx="1.5" />
+            <rect x="14" y="3" width="7" height="5" rx="1.5" />
+            <rect x="14" y="12" width="7" height="9" rx="1.5" />
+            <rect x="3" y="16" width="7" height="5" rx="1.5" />
           </svg>
-          <span>{t('nav.myTrip')}</span>
+          <span>Account</span>
         </a>
       </nav>
     </div>

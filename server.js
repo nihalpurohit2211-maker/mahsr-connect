@@ -52,7 +52,11 @@ function initSqlJs() {
 const APP_ROOT = __dirname;
 const DATA_DIR = path.join(APP_ROOT, 'data');
 // Tests must never touch the demo app DB: MAHSR_DB_PATH overrides the store location.
-const DB_PATH = process.env.MAHSR_DB_PATH || path.join(DATA_DIR, 'mahsr.sqlite');
+// On Vercel the deployment filesystem is read-only except /tmp, so keep the
+// ephemeral SQLite store there. Locally and on Render the project data dir is used.
+const DB_PATH =
+  process.env.MAHSR_DB_PATH ||
+  (process.env.VERCEL ? '/tmp/mahsr.sqlite' : path.join(DATA_DIR, 'mahsr.sqlite'));
 const DEMO_DATE = provider.getDefaultDate(); // '2027-01-29' Asia/Kolkata
 const IST_OFFSET_MIN = 5 * 60 + 30; // UTC+5:30
 
@@ -137,8 +141,8 @@ function buildEdges() {
 const EDGES = buildEdges();
 
 // ---- seat map helpers ----
-function coachSeats(coach) {
-  const layout = provider.getSeatLayout();
+function coachSeats(coach, classId) {
+  const layout = provider.getSeatLayout(classId);
   const seats = [];
   for (const row of layout.rows) {
     for (const letter of layout.letters) {
@@ -146,6 +150,12 @@ function coachSeats(coach) {
     }
   }
   return seats;
+}
+
+function resolveSeatClassId(seatSpec) {
+  if (seatSpec && seatSpec.classId) return String(seatSpec.classId);
+  if (seatSpec && String(seatSpec.coach || '').startsWith('E')) return 'EC';
+  return provider.getDefaultClass();
 }
 
 // ---- database setup ----
@@ -168,7 +178,7 @@ function createTables() {
       PRIMARY KEY (serviceId, segmentIndex)
     );
     CREATE TABLE IF NOT EXISTS seat_occupancy (
-      date TEXT, runId TEXT, segmentIndex INTEGER, coach TEXT, seat TEXT,
+      date TEXT, runId TEXT, segmentIndex INTEGER, classId TEXT DEFAULT 'CC', coach TEXT, seat TEXT,
       holdId TEXT, expiresAt INTEGER, bookingId TEXT,
       PRIMARY KEY (date, runId, segmentIndex, coach, seat)
     );
@@ -178,11 +188,11 @@ function createTables() {
     );
     CREATE TABLE IF NOT EXISTS bookings (
       id TEXT PRIMARY KEY, date TEXT, ownerSession TEXT, holdId TEXT, idempotencyKey TEXT,
-      passengers TEXT, status TEXT, createdAt INTEGER, updatedAt INTEGER
+      passengers TEXT, status TEXT, createdAt INTEGER, updatedAt INTEGER, hmac_signature TEXT
     );
     CREATE TABLE IF NOT EXISTS booking_legs (
       bookingId TEXT, legIndex INTEGER, serviceId TEXT, fromStation TEXT, toStation TEXT,
-      dep TEXT, arr TEXT, coach TEXT, seat TEXT, fare INTEGER, platform INTEGER, zone TEXT
+      dep TEXT, arr TEXT, coach TEXT, seat TEXT, fare INTEGER, platform INTEGER, zone TEXT, classId TEXT DEFAULT 'CC'
     );
     CREATE TABLE IF NOT EXISTS trip_state (
       tripId TEXT PRIMARY KEY, platform INTEGER, previousPlatform INTEGER, zone TEXT,
@@ -214,21 +224,29 @@ async function openDb() {
   db = new SQL.Database(existing);
   createTables();
 
-  // Migrate legacy schema if seat_occupancy lacks `date` column
+  // Migrate legacy schema if seat_occupancy lacks `date` or `classId` column
   const cols = dbAll('PRAGMA table_info(seat_occupancy)').map((c) => c.name);
-  if (!cols.includes('date')) {
+  if (!cols.includes('date') || !cols.includes('classId')) {
     const tables = ['stations', 'services', 'service_stops', 'segment_fares', 'seat_occupancy', 'holds', 'bookings', 'booking_legs', 'trip_state', 'alerts', 'demo_state', 'meta'];
     for (const t of tables) db.exec(`DROP TABLE IF EXISTS ${t}`);
     createTables();
   }
 
-  // Migrate booking_legs if it lacks `platform` or `zone` columns
+  // Migrate booking_legs if it lacks `platform`, `zone`, or `classId` columns
   const legCols = dbAll('PRAGMA table_info(booking_legs)').map((c) => c.name);
   if (!legCols.includes('platform')) {
     db.exec('ALTER TABLE booking_legs ADD COLUMN platform INTEGER');
   }
   if (!legCols.includes('zone')) {
     db.exec('ALTER TABLE booking_legs ADD COLUMN zone TEXT');
+  }
+  if (!legCols.includes('classId')) {
+    db.exec("ALTER TABLE booking_legs ADD COLUMN classId TEXT DEFAULT 'CC'");
+  }
+
+  const bookingCols = dbAll('PRAGMA table_info(bookings)').map((c) => c.name);
+  if (!bookingCols.includes('hmac_signature')) {
+    db.exec('ALTER TABLE bookings ADD COLUMN hmac_signature TEXT');
   }
 
   seedIfEmpty();
@@ -243,20 +261,23 @@ function ensureDateSeeded(database, date) {
   if (hasRows) return true;
 
   const insSvc = database.prepare('INSERT OR IGNORE INTO services (id, railType, date, equipmentId, formation, runRevision) VALUES (?,?,?,?,?,?)');
-  const insSeat = database.prepare('INSERT OR IGNORE INTO seat_occupancy (date, runId, segmentIndex, coach, seat, holdId, expiresAt, bookingId) VALUES (?,?,?,?,?,NULL,NULL,?)');
-  const formation = provider.getFormation();
-  const formationJson = JSON.stringify(formation);
+  const insSeat = database.prepare('INSERT OR IGNORE INTO seat_occupancy (date, runId, segmentIndex, classId, coach, seat, holdId, expiresAt, bookingId) VALUES (?,?,?,?,?,?,NULL,NULL,?)');
+  const classes = provider.getClasses();
+  const defaultFormation = provider.getFormation(provider.getDefaultClass());
+  const formationJson = JSON.stringify(defaultFormation);
 
   for (const svc of provider.getServices()) {
     insSvc.run([svc.id, svc.railType, date, 'EQ-' + svc.id, formationJson, 1]);
     const numSegments = Math.max(0, svc.stops.length - 1);
     for (let seg = 0; seg < numSegments; seg++) {
-      const freeSet = provider.getDeterministicFreeSeats(date, svc.id, seg);
-      for (const coach of formation) {
-        for (const s of coachSeats(coach)) {
-          const key = `${coach}/${s.label}`;
-          const bookingId = freeSet.has(key) ? null : 'seed_booked';
-          insSeat.run([date, svc.id, seg, coach, s.label, bookingId]);
+      for (const cls of classes) {
+        const freeSet = provider.getDeterministicFreeSeats(date, svc.id, seg, cls.id);
+        for (const coach of cls.formation) {
+          for (const s of coachSeats(coach, cls.id)) {
+            const key = `${coach}/${s.label}`;
+            const bookingId = freeSet.has(key) ? null : 'seed_booked';
+            insSeat.run([date, svc.id, seg, cls.id, coach, s.label, bookingId]);
+          }
         }
       }
     }
@@ -604,10 +625,10 @@ function journeyDurationMin(legs) {
   return end - start;
 }
 
-function freeSeatCount(date, runId, segmentIndex, now) {
+function freeSeatCount(date, runId, segmentIndex, now, classId = provider.getDefaultClass()) {
   const row = dbGet(
-    'SELECT COUNT(*) AS c FROM seat_occupancy WHERE date=? AND runId=? AND segmentIndex=? AND bookingId IS NULL AND (holdId IS NULL OR expiresAt IS NULL OR expiresAt <= ?)',
-    [date, runId, segmentIndex, now]
+    'SELECT COUNT(*) AS c FROM seat_occupancy WHERE date=? AND runId=? AND segmentIndex=? AND classId=? AND bookingId IS NULL AND (holdId IS NULL OR expiresAt IS NULL OR expiresAt <= ?)',
+    [date, runId, segmentIndex, classId, now]
   );
   return (row && row.c) || 0;
 }
@@ -675,6 +696,35 @@ function searchJourneys({
         candidates.push({ legs: [e, e2], interchange: ic });
       }
     }
+  }
+
+  const playablePair = provider.isPlayablePair(from, to);
+  const fromName = (provider.getStation(from) && provider.getStation(from).name) || from;
+  const toName = (provider.getStation(to) && provider.getStation(to).name) || to;
+
+  if (!playablePair) {
+    if (candidates.length === 0) {
+      excluded.push({
+        journeyId: `${from}->${to}`,
+        services: ['CORRIDOR'],
+        reason: 'planning_only',
+        capacity: 0,
+        planningOnly: true,
+        detail: `Planning only: ${fromName} → ${toName} is on the 12-station corridor; booking is enabled for Boisar (BSR), Surat (SRT), and Ahmedabad (ADI).`,
+      });
+    } else {
+      for (const j of candidates) {
+        excluded.push({
+          journeyId: j.legs.map((l) => l.serviceId).join('->'),
+          services: j.legs.map((l) => l.serviceId),
+          reason: 'planning_only',
+          capacity: 0,
+          planningOnly: true,
+          detail: `Planning only: ${fromName} → ${toName} is outside the bookable BSR/SRT/ADI demo segment.`,
+        });
+      }
+    }
+    return { journeys: [], excluded };
   }
 
   const now = Date.now();
@@ -888,7 +938,7 @@ function buildExplain(j) {
     parts.push(
       leg.serviceId +
         ' ' +
-        (leg.railType === 'bullet' ? 'Bullet' : 'Regular') +
+        (leg.railType === 'bullet' ? 'Bullet' : 'Local') +
         ' ' +
         provider.getStation(leg.from).name +
         '→' +
@@ -976,6 +1026,11 @@ app.get('/api/runs/:id/seats', (req, res) => {
   try {
     const { id } = req.params;
     const { from, to, date = DEMO_DATE } = req.query;
+    const requestedClass = req.query.class ? String(req.query.class) : provider.getDefaultClass();
+    const cls = provider.getClass(requestedClass);
+    if (!cls) {
+      return res.status(400).json({ error: `invalid class; expected ${provider.getClasses().map((c) => c.id).join(' or ')}` });
+    }
     if (!provider.isValidDateInWindow(date)) {
       return res.status(400).json({ error: `invalid date; expected YYYY-MM-DD in ${provider.CALENDAR_START}..${provider.CALENDAR_END}` });
     }
@@ -990,8 +1045,8 @@ app.get('/api/runs/:id/seats', (req, res) => {
     }
     const segments = [];
     for (let seg = fromIdx; seg < toIdx; seg++) segments.push(seg);
-    const formationList = provider.getFormation();
-    const seatLayout = provider.getSeatLayout();
+    const formationList = cls.formation;
+    const seatLayout = cls.seatLayout;
     const now = Date.now();
     const availability = [];
     for (const coach of formationList) {
@@ -1024,7 +1079,19 @@ app.get('/api/runs/:id/seats', (req, res) => {
       }
       availability.push({ coach, seats: coachSeatList });
     }
-    res.json({ runId: id, date, from, to, segments, formation: formationList, seatLayout, availability });
+    res.json({
+      runId: id,
+      date,
+      classId: cls.id,
+      className: cls.name,
+      fareMultiplier: cls.fareMultiplier,
+      from,
+      to,
+      segments,
+      formation: formationList,
+      seatLayout,
+      availability,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1066,9 +1133,18 @@ app.post('/api/holds', (req, res) => {
 
     let success = true;
     let holdErr = '';
+    const normalizedSeats = seats.map((s) => ({
+      ...s,
+      classId: resolveSeatClassId(s),
+    }));
+    for (const s of normalizedSeats) {
+      if (!provider.getClass(s.classId)) {
+        return res.status(400).json({ error: 'invalid class: ' + s.classId });
+      }
+    }
     try {
       transaction(() => {
-        for (const s of seats) {
+        for (const s of normalizedSeats) {
           const occ = dbGet(
             'SELECT bookingId, holdId, expiresAt FROM seat_occupancy WHERE date=? AND runId=? AND segmentIndex=? AND coach=? AND seat=?',
             [date, s.serviceId, s.segmentIndex, s.coach, s.seat]
@@ -1080,14 +1156,14 @@ app.post('/api/holds', (req, res) => {
             throw new Error('conflict: ' + s.serviceId + ' ' + s.coach + '/' + s.seat);
           }
         }
-        for (const s of seats) {
+        for (const s of normalizedSeats) {
           db.prepare(
             'UPDATE seat_occupancy SET holdId=?, expiresAt=?, bookingId=NULL WHERE date=? AND runId=? AND segmentIndex=? AND coach=? AND seat=?'
           ).run([holdId, expiresAt, date, s.serviceId, s.segmentIndex, s.coach, s.seat]);
         }
         db.prepare(
           'INSERT OR REPLACE INTO holds (id, date, ownerSession, journeyId, revision, seats, expiresAt, createdAt, idempotencyKey) VALUES (?,?,?,?,?,?,?,?,?)'
-        ).run([holdId, date, ownerSession, journeyId, revision, JSON.stringify(seats), expiresAt, now, idempotencyKey]);
+        ).run([holdId, date, ownerSession, journeyId, revision, JSON.stringify(normalizedSeats), expiresAt, now, idempotencyKey]);
         return true;
       });
     } catch (err) {
@@ -1120,6 +1196,32 @@ function releaseHoldSeatsInTx(holdId) {
 function releaseHoldSeats(holdId) {
   releaseHoldSeatsInTx(holdId);
   saveDb();
+}
+
+function getQrSecret() {
+  return process.env.MAHSR_QR_SECRET || 'demo-secret-change-in-prod';
+}
+
+function computeBookingHmac(bookingId, date, passengersJson, legs) {
+  const legStr = (legs || [])
+    .map((l) => `${l.classId || resolveSeatClassId(l)}:${l.coach}/${l.seat}`)
+    .join(',');
+  const payload = `${bookingId}|${date}|${passengersJson}|${legStr}`;
+  return crypto.createHmac('sha256', getQrSecret()).update(payload).digest('hex');
+}
+
+function legDetailsForSeat(seat) {
+  if (seat.from && seat.to) return { from: seat.from, to: seat.to, dep: seat.dep, arr: seat.arr };
+  const svc = provider.getServices().find((item) => item.id === seat.serviceId);
+  const fromStop = svc && svc.stops[seat.segmentIndex];
+  const toStop = svc && svc.stops[seat.segmentIndex + 1];
+  if (!fromStop || !toStop) return null;
+  return {
+    from: seat.from || fromStop.station,
+    to: seat.to || toStop.station,
+    dep: seat.dep || fromStop.dep || fromStop.arr,
+    arr: seat.arr || toStop.arr || toStop.dep,
+  };
 }
 
 // confirm booking
@@ -1183,25 +1285,39 @@ app.post('/api/bookings', (req, res) => {
 
         const initPlatform = provider.getInitialPlatform();
         let li = 0;
+        const insertedLegs = [];
         for (const s of seats) {
+          const seatClassId = resolveSeatClassId(s);
+          const cls = provider.getClass(seatClassId);
+          if (!cls) throw new Error('invalid class: ' + seatClassId);
+          const details = legDetailsForSeat(s);
+          if (!details) {
+            throw new Error('missing leg details for ' + s.serviceId + ' segment ' + s.segmentIndex);
+          }
+          const legFare = Math.round(segFare(s.serviceId, s.segmentIndex) * (cls.fareMultiplier || 1));
           const legZone = defaultZoneForService(s.serviceId, s.coach);
+          insertedLegs.push({ classId: cls.id, coach: s.coach, seat: s.seat });
           db.prepare(
-            'INSERT INTO booking_legs (bookingId, legIndex, serviceId, fromStation, toStation, dep, arr, coach, seat, fare, platform, zone) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
+            'INSERT INTO booking_legs (bookingId, legIndex, serviceId, fromStation, toStation, dep, arr, coach, seat, fare, platform, zone, classId) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)'
           ).run([
             bookingId,
             li++,
             s.serviceId,
-            s.from,
-            s.to,
-            s.dep,
-            s.arr,
+            details.from,
+            details.to,
+            details.dep,
+            details.arr,
             s.coach,
             s.seat,
-            segFare(s.serviceId, s.segmentIndex),
+            legFare,
             initPlatform,
             legZone,
+            cls.id,
           ]);
         }
+
+        const hmac = computeBookingHmac(bookingId, holdDate, JSON.stringify(passengers), insertedLegs);
+        db.prepare('UPDATE bookings SET hmac_signature=? WHERE id=?').run([hmac, bookingId]);
 
         const first = seats[0] || {};
         const initZone = defaultZoneForService(first.serviceId, first.coach);
@@ -1234,8 +1350,11 @@ app.post('/api/admin/release-expired-holds', (req, res) => {
 function zoneForCoachOnPlatform(serviceId, coachId, platform) {
   if (!serviceId || !coachId) return 'D';
   const pf = provider.getPlatformZoneOrder()[String(platform)] || [];
-  const idx = provider.getFormation().indexOf(coachId);
-  return pf[idx] != null ? pf[idx] : 'D';
+  if (pf.length === 0) return 'D';
+  const clsId = String(coachId).startsWith('E') ? 'EC' : 'CC';
+  const formation = provider.getFormation(clsId);
+  const idx = formation.indexOf(coachId);
+  return idx >= 0 ? pf[idx % pf.length] : 'D';
 }
 function defaultZoneForService(serviceId, coachId) {
   return zoneForCoachOnPlatform(serviceId, coachId, provider.getInitialPlatform());
@@ -1243,6 +1362,24 @@ function defaultZoneForService(serviceId, coachId) {
 
 function computeOnboardProgress({ legs, delayMinutes = 0, clock, status }) {
   if (!legs || legs.length === 0) return null;
+  const scenario = provider.getScenario();
+  const corridorLengthKm = scenario.corridorLengthKm || 508;
+  const maxSpeedKmh = scenario.maxSpeedKmh || 320;
+  const cruiseSpeedKmh = scenario.cruiseSpeedKmh || 300;
+  const stationOrder = ['M', 'THN', 'VIR', 'BSR', 'VAP', 'BLM', 'SRT', 'BRC', 'VDD', 'AND', 'ADI', 'SBR'];
+  const distances = scenario.stationDistancesKm || {};
+
+  // Cumulative km from M for each of the 12 corridor stations
+  const cumulativeKm = { M: 0 };
+  for (let i = 1; i < stationOrder.length; i++) {
+    const prev = stationOrder[i - 1];
+    const curr = stationOrder[i];
+    const segKm = distances[`${prev}-${curr}`] || 0;
+    cumulativeKm[curr] = cumulativeKm[prev] + segKm;
+  }
+  const rawMaxKm = cumulativeKm[stationOrder[stationOrder.length - 1]] || 1;
+  const scaledKm = (code) => Math.round(((cumulativeKm[code] || 0) / rawMaxKm) * corridorLengthKm);
+
   const clockMin = hhmmToMinutes(clock) || 0;
   const firstLeg = legs[0];
   const lastLeg = legs[legs.length - 1];
@@ -1250,8 +1387,31 @@ function computeOnboardProgress({ legs, delayMinutes = 0, clock, status }) {
   const lastArrMin = hhmmToMinutes(lastLeg.arr) + delayMinutes;
   const stName = (id) => (provider.getStation(id) ? provider.getStation(id).name : id);
 
+  // Build stop times map from booked legs + underlying service stops
+  const stopTimes = {};
+  for (const leg of legs) {
+    const svc = provider.getService(leg.serviceId);
+    if (svc && Array.isArray(svc.stops)) {
+      for (const st of svc.stops) {
+        if (!stopTimes[st.station]) {
+          stopTimes[st.station] = {
+            arr: st.arr ? minutesToHhmm(hhmmToMinutes(st.arr) + delayMinutes) : null,
+            dep: st.dep ? minutesToHhmm(hhmmToMinutes(st.dep) + delayMinutes) : null,
+          };
+        }
+      }
+    }
+    if (leg.fromStation && !stopTimes[leg.fromStation]) {
+      stopTimes[leg.fromStation] = { arr: null, dep: minutesToHhmm(hhmmToMinutes(leg.dep) + delayMinutes) };
+    }
+    if (leg.toStation && !stopTimes[leg.toStation]) {
+      stopTimes[leg.toStation] = { arr: minutesToHhmm(hhmmToMinutes(leg.arr) + delayMinutes), dep: null };
+    }
+  }
+
+  let baseResult;
   if (status === 'arrived' || clockMin >= lastArrMin) {
-    return {
+    baseResult = {
       status: 'arrived',
       section: `Arrived at ${stName(lastLeg.toStation)}`,
       nextStop: stName(lastLeg.toStation),
@@ -1260,10 +1420,8 @@ function computeOnboardProgress({ legs, delayMinutes = 0, clock, status }) {
       delayedEta: minutesToHhmm(lastArrMin),
       progressPct: 100,
     };
-  }
-
-  if (status !== 'boarded' && clockMin < firstDepMin) {
-    return {
+  } else if (status !== 'boarded' && clockMin < firstDepMin) {
+    baseResult = {
       status: 'pre_boarding',
       section: `At ${stName(firstLeg.fromStation)}`,
       nextStop: stName(firstLeg.toStation),
@@ -1272,39 +1430,80 @@ function computeOnboardProgress({ legs, delayMinutes = 0, clock, status }) {
       delayedEta: minutesToHhmm(hhmmToMinutes(firstLeg.arr) + delayMinutes),
       progressPct: 0,
     };
-  }
-
-  // Active / onboard
-  let activeLeg = firstLeg;
-  for (const leg of legs) {
-    const d = hhmmToMinutes(leg.dep);
-    const a = hhmmToMinutes(leg.arr) + delayMinutes;
-    if (clockMin >= d && clockMin <= a) {
-      activeLeg = leg;
-      break;
+  } else {
+    let activeLeg = firstLeg;
+    for (const leg of legs) {
+      const d = hhmmToMinutes(leg.dep);
+      const a = hhmmToMinutes(leg.arr) + delayMinutes;
+      if (clockMin >= d && clockMin <= a) {
+        activeLeg = leg;
+        break;
+      }
+      if (clockMin > a) activeLeg = leg;
     }
-    if (clockMin > a) activeLeg = leg;
+    const totalDur = Math.max(1, lastArrMin - firstDepMin);
+    const progressPct = Math.max(0, Math.min(100, Math.round(((clockMin - firstDepMin) / totalDur) * 100)));
+    const activeArrMin = hhmmToMinutes(activeLeg.arr);
+    baseResult = {
+      status: 'onboard',
+      section: `${stName(activeLeg.fromStation)} → ${stName(activeLeg.toStation)}`,
+      nextStop: stName(activeLeg.toStation),
+      nextStopId: activeLeg.toStation,
+      eta: activeLeg.arr,
+      delayedEta: minutesToHhmm(activeArrMin + delayMinutes),
+      progressPct,
+    };
   }
 
-  const totalDur = Math.max(1, lastArrMin - firstDepMin);
-  const progressPct = Math.max(0, Math.min(100, Math.round(((clockMin - firstDepMin) / totalDur) * 100)));
-  const activeArrMin = hhmmToMinutes(activeLeg.arr);
+  const startKm = scaledKm(firstLeg.fromStation);
+  const endKm = scaledKm(lastLeg.toStation);
+  const tripSpanKm = Math.max(0, endKm - startKm);
+  const distanceTravelledKm =
+    baseResult.status === 'arrived'
+      ? corridorLengthKm
+      : baseResult.status === 'pre_boarding'
+      ? 0
+      : Math.min(corridorLengthKm, startKm + Math.round((tripSpanKm * baseResult.progressPct) / 100));
+  const distanceRemainingKm = Math.max(0, corridorLengthKm - distanceTravelledKm);
+  const speedKmh = baseResult.status === 'onboard' ? cruiseSpeedKmh : 0;
+
+  const nextStopIdx = stationOrder.indexOf(baseResult.nextStopId);
+  const stationTimeline = stationOrder.map((code, idx) => {
+    let stopStatus = 'upcoming';
+    if (baseResult.status === 'arrived') {
+      stopStatus = 'passed';
+    } else if (nextStopIdx >= 0) {
+      if (idx < nextStopIdx) stopStatus = 'passed';
+      else if (idx === nextStopIdx) stopStatus = 'current';
+      else stopStatus = 'upcoming';
+    }
+    const t = stopTimes[code] || { arr: null, dep: null };
+    return {
+      code,
+      name: stName(code),
+      arr: t.arr,
+      dep: t.dep,
+      distanceFromStart: scaledKm(code),
+      status: stopStatus,
+    };
+  });
+
   return {
-    status: 'onboard',
-    section: `${stName(activeLeg.fromStation)} → ${stName(activeLeg.toStation)}`,
-    nextStop: stName(activeLeg.toStation),
-    nextStopId: activeLeg.toStation,
-    eta: activeLeg.arr,
-    delayedEta: minutesToHhmm(activeArrMin + delayMinutes),
-    progressPct,
+    ...baseResult,
+    speedKmh,
+    maxSpeedKmh,
+    distanceTravelledKm,
+    distanceRemainingKm,
+    corridorLengthKm,
+    stationTimeline,
   };
 }
 
 function computeDisruptionAlternatives({ date, legs, clock, stepFree }) {
   const firstLeg = legs[0];
   const lastLeg = legs[legs.length - 1];
-  const from = firstLeg ? firstLeg.fromStation : 'B';
-  const to = lastLeg ? lastLeg.toStation : 'A';
+  const from = firstLeg ? firstLeg.fromStation : 'BSR';
+  const to = lastLeg ? lastLeg.toStation : 'ADI';
   const clockMin = hhmmToMinutes(clock) || 0;
   const alts = [];
   for (const e of EDGES) {
@@ -1324,8 +1523,8 @@ function computeDisruptionAlternatives({ date, legs, clock, stepFree }) {
   }
   // Also allow Surat -> Ahmedabad H3 if after 09:00 or from Surat
   if (alts.length < 2) {
-    const h2 = EDGES.find((e) => e.serviceId === 'H2' && e.from === 'B' && e.to === 'S');
-    const h3 = EDGES.find((e) => e.serviceId === 'H3' && e.from === 'S' && e.to === 'A');
+    const h2 = EDGES.find((e) => e.serviceId === 'H2' && e.from === 'BSR' && e.to === 'SRT');
+    const h3 = EDGES.find((e) => e.serviceId === 'H3' && e.from === 'SRT' && e.to === 'ADI');
     if (h2 && h3 && h2.depMin > clockMin) {
       alts.push({
         journeyId: 'H2->H3',
@@ -1391,12 +1590,20 @@ app.get('/api/trips/:id', (req, res) => {
       : [];
     const alerts = dbAll('SELECT * FROM alerts WHERE tripId=? ORDER BY id', [id]);
 
+    const qrData = JSON.stringify({
+      bookingId: b.id,
+      hmac: b.hmac_signature || '',
+      iat: b.createdAt || Date.now(),
+    });
+
     res.json({
       tripId: b.id,
       bookingId: b.id,
       status: b.status,
       passengers: JSON.parse(b.passengers || '[]'),
       createdAt: b.createdAt,
+      hmacSignature: b.hmac_signature || '',
+      qrData,
       revision,
       service: svc ? { id: svc.id, name: svc.name || svc.id, railType: svc.railType } : null,
       legs,
@@ -1415,6 +1622,21 @@ app.get('/api/trips/:id', (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// verify ticket QR HMAC-SHA256
+app.get('/api/tickets/:id/verify', (req, res) => {
+  try {
+    const booking = dbGet('SELECT * FROM bookings WHERE id=?', [req.params.id]);
+    if (!booking) return res.status(404).json({ valid: false, error: 'Not found' });
+    const legs = dbAll('SELECT classId, coach, seat FROM booking_legs WHERE bookingId=? ORDER BY legIndex', [booking.id]);
+    const expected = computeBookingHmac(booking.id, booking.date, booking.passengers, legs);
+    const supplied = req.query.hmac != null ? String(req.query.hmac) : booking.hmac_signature;
+    const valid = Boolean(booking.hmac_signature) && supplied === expected && booking.hmac_signature === expected;
+    res.json({ valid, bookingId: booking.id, verifiedAt: Date.now() });
+  } catch (err) {
+    res.status(500).json({ valid: false, error: err.message });
   }
 });
 
@@ -1614,11 +1836,18 @@ function parseGuideQuery(raw) {
   const stationPatterns = [
     { id: 'M', name: 'mumbai' },
     { id: 'M', name: 'bkc' },
-    { id: 'B', name: 'boisar' },
-    { id: 'S', name: 'surat' },
-    { id: 'V', name: 'vadodara' },
-    { id: 'V', name: 'baroda' },
-    { id: 'A', name: 'ahmedabad' },
+    { id: 'THN', name: 'thane' },
+    { id: 'VIR', name: 'virar' },
+    { id: 'BSR', name: 'boisar' },
+    { id: 'VAP', name: 'vapi' },
+    { id: 'BLM', name: 'bilimora' },
+    { id: 'SRT', name: 'surat' },
+    { id: 'BRC', name: 'bharuch' },
+    { id: 'VDD', name: 'vadodara' },
+    { id: 'VDD', name: 'baroda' },
+    { id: 'AND', name: 'anand' },
+    { id: 'ADI', name: 'ahmedabad' },
+    { id: 'SBR', name: 'sabarmati' },
   ];
   for (const sp of stationPatterns) {
     const idx = q.indexOf(sp.name);
@@ -1633,14 +1862,14 @@ function parseGuideQuery(raw) {
   } else if (stationPositions.length === 1) {
     if (q.includes('to ' + stationPositions[0].matchName)) {
       parsedFields.to = stationPositions[0].id;
-      if (parsedFields.to !== 'B') parsedFields.from = 'B';
+      if (parsedFields.to !== 'BSR') parsedFields.from = 'BSR';
     } else {
       parsedFields.from = stationPositions[0].id;
     }
   }
 
   // Unknown place check
-  const knownUnsupported = ['pune', 'delhi', 'thane', 'vapi', 'bharuch', 'nashik', 'nagpur'];
+  const knownUnsupported = ['pune', 'delhi', 'nashik', 'nagpur'];
   for (const place of knownUnsupported) {
     if (q.includes(place)) {
       unknownPlace = place[0].toUpperCase() + place.slice(1);
@@ -1652,6 +1881,32 @@ function parseGuideQuery(raw) {
   if (q.includes('regular') || q.includes('slow')) parsedFields.mode = 'regular';
   else if (q.includes('all') || q.includes('both') || q.includes('any')) parsedFields.mode = 'all';
   else if (q.includes('bullet') || q.includes('fast') || q.includes('high speed')) parsedFields.mode = 'bullet';
+
+  // Passengers
+  const wordNumbers = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, solo: 1, couple: 2 };
+  const partyDigits = /(?:party of|group of|for)\s+(\d{1,2})\s*(?:passengers?|people|persons?|adults?|travell?ers?|of us)?/.exec(q)
+    || /(\d{1,2})\s*(?:passengers?|people|persons?|adults?|travell?ers?|of us)/.exec(q);
+  if (partyDigits) {
+    const n = parseInt(partyDigits[1], 10);
+    if (n >= 1 && n <= 6) parsedFields.party = n;
+  } else {
+    for (const [word, n] of Object.entries(wordNumbers)) {
+      if (new RegExp(`\\b${word}\\b`).test(q) && (q.includes('passenger') || q.includes('people') || q.includes('travell') || q.includes('adult') || q.includes('just me'))) {
+        parsedFields.party = n;
+        break;
+      }
+    }
+    if ((q.includes('just me') || q.includes('only me') || q.includes('myself')) && !parsedFields.party) {
+      parsedFields.party = 1;
+    }
+  }
+
+  // Travel class
+  if (q.includes('executive') || q.includes('first class') || /\bec\b/.test(q)) {
+    parsedFields.classId = 'EC';
+  } else if (q.includes('chair car') || q.includes('economy') || q.includes('second class') || /\bcc\b/.test(q)) {
+    parsedFields.classId = 'CC';
+  }
 
   // Budget
   const budgetMatch = /(?:₹|rs\.?|inr|budget|under|below|max)\s*(\d{2,5})/i.exec(q) || /(\d{3,5})\s*(?:rs|rupees|inr)/i.exec(q);
@@ -1700,17 +1955,17 @@ function buildGuideSystemPrompt(trip, legs, demoState) {
     `- Services:\n  ${servicesLine}`,
     `- ${firstMileLine}`,
     `- ${lastMileLine}${tripLine}`,
-    'If the user mentions any station outside Mumbai BKC (M), Boisar (B), Surat (S), Vadodara (V), or Ahmedabad (A), state that only those 5 corridor stations are supported and ask which of them they are travelling between.',
+    'If the user mentions any station outside the 12 corridor stations (M, THN, VIR, BSR, VAP, BLM, SRT, BRC, VDD, AND, ADI, SBR), state that only the Mumbai BKC – Sabarmati corridor is supported and ask which corridor stations they are travelling between.',
     'If the user asks for 2027-01-28 (28 Jan) on bullet/H1, note that H1 has 0 through-seats on 28 Jan and suggest checking 29 Jan (8 seats) or 30 Jan (14 seats) or alternative connections.',
     'Return ONLY valid JSON (no markdown fences, no extra text):',
-    '{"spoken": string, "followup": string|null, "parsedFields": {"from"?: "M"|"B"|"S"|"V"|"A", "to"?: "M"|"B"|"S"|"V"|"A", "date"?: "YYYY-MM-DD", "mode"?: "bullet"|"regular"|"all", "budget"?: number|null, "sort"?: "cheapest"|"fastest"|"effort", "stepFree"?: boolean}}',
+    '{"spoken": string, "followup": string|null, "parsedFields": {"from"?: "M"|"THN"|"VIR"|"BSR"|"VAP"|"BLM"|"SRT"|"BRC"|"VDD"|"AND"|"ADI"|"SBR", "to"?: "M"|"THN"|"VIR"|"BSR"|"VAP"|"BLM"|"SRT"|"BRC"|"VDD"|"AND"|"ADI"|"SBR", "date"?: "YYYY-MM-DD", "mode"?: "bullet"|"regular"|"all", "party"?: number, "classId"?: "EC"|"CC", "budget"?: number|null, "sort"?: "cheapest"|"fastest"|"effort", "stepFree"?: boolean}}',
   ].join('\n');
 }
 
 function sanitizeParsedFields(raw, baseline) {
   const out = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  const validStations = new Set(['M', 'B', 'S', 'V', 'A']);
+  const validStations = new Set(provider.getStations().map((s) => s.id));
   const validModes = new Set(['bullet', 'regular', 'all']);
   const validSorts = new Set(['cheapest', 'fastest', 'effort']);
 
@@ -1718,6 +1973,8 @@ function sanitizeParsedFields(raw, baseline) {
   if (validStations.has(raw.to)) out.to = raw.to;
   if (provider.isValidDateInWindow(raw.date)) out.date = raw.date;
   if (validModes.has(raw.mode)) out.mode = raw.mode;
+  if (Number.isInteger(raw.party) && raw.party >= 1 && raw.party <= 6) out.party = raw.party;
+  if (raw.classId === 'EC' || raw.classId === 'CC') out.classId = raw.classId;
   if (typeof raw.budget === 'number' && Number.isFinite(raw.budget) && raw.budget > 0) {
     out.budget = Math.round(raw.budget);
   } else if (raw.budget === null && baseline.budget === undefined) {
@@ -1889,14 +2146,14 @@ function guideAnswer(input, trip, legs, _lastLandmark, demoState) {
   } else if (q.includes('where is my seat') || q.includes('seat')) {
     spoken = `Your seat is Coach ${coach}, seat ${seat}.`;
   } else if (unknownPlace) {
-    spoken = `I only have timetable data for Boisar, Surat, and Ahmedabad — I cannot look up ${unknownPlace}.`;
+    spoken = `I only have timetable data for the 12-station Mumbai–Ahmedabad corridor — I cannot look up ${unknownPlace}.`;
     followup = `Which of Boisar, Surat, or Ahmedabad are you travelling between?`;
   } else if (Object.keys(parsedFields).length > 0 && !trip) {
     const searchDate = parsedFields.date || DEMO_DATE;
-    const from = parsedFields.from || 'B';
-    const to = parsedFields.to || 'A';
+    const from = parsedFields.from || 'BSR';
+    const to = parsedFields.to || 'ADI';
     const mode = parsedFields.mode || 'bullet';
-    const { journeys } = searchJourneys({
+    const { journeys, excluded } = searchJourneys({
       date: searchDate,
       from,
       to,
@@ -1907,7 +2164,10 @@ function guideAnswer(input, trip, legs, _lastLandmark, demoState) {
       sort: parsedFields.sort || 'time',
     });
     const h1Count = provider.getStartingThroughSeats(searchDate, 'H1');
-    if (searchDate === '2027-01-28' && h1Count === 0) {
+    if (excluded.some((e) => e.reason === 'planning_only')) {
+      spoken = `${provider.getStation(from).name} to ${provider.getStation(to).name} is a planning-only corridor pair. Live seat booking covers Boisar (BSR), Surat (SRT), and Ahmedabad (ADI).`;
+      followup = 'Would you like to search Boisar to Ahmedabad instead?';
+    } else if (searchDate === '2027-01-28' && h1Count === 0) {
       followup = '28 Jan has 0 seats on direct H1 Corridor Express. Would you like to check 29 Jan instead?';
       spoken = `On 28 Jan, direct H1 is full. ${journeys.length} alternative(s) remain from ${provider.getStation(from).name} to ${provider.getStation(to).name}.`;
     } else if (journeys.length === 0) {
@@ -1935,10 +2195,15 @@ app.get('/*', (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-openDb().then(() => {
-  app.listen(PORT, () => {
-    console.log(`MAHSR Connect server listening on http://localhost:${PORT}`);
+const ready = openDb();
+// Vercel invokes the exported app through api/handler.js; it must not bind a port.
+// Locally and on Render (and in tests, which require this file) keep the listener.
+if (!process.env.VERCEL) {
+  ready.then(() => {
+    app.listen(PORT, () => {
+      console.log(`MAHSR Connect server listening on http://localhost:${PORT}`);
+    });
   });
-});
+}
 
-module.exports = { app, hhmmToMinutes, hhmmToEpoch, searchJourneys };
+module.exports = { app, ready, hhmmToMinutes, hhmmToEpoch, searchJourneys };

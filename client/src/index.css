@@ -1,28 +1,120 @@
 /* MAHSR Connect — Design System (design.md + preview/style.css) */
 :root {
-  --bg: #FAF8F3;
+  --brand-blue: #1955bb;
+  --brand-blue-dark: #163f8b;
+  --brand-blue-soft: #e9f0ff;
+  --brand-amber: #f7b53b;
+  --brand-amber-soft: #f4e7c7;
+  --brand-navy: #10233f;
+  --primary: var(--brand-blue);
+  --primary-dark: var(--brand-blue-dark);
+  --primary-soft: var(--brand-blue-soft);
+  --secondary: var(--brand-blue);
+  --secondary-soft: var(--brand-blue-soft);
+  --warning: var(--brand-amber);
+  --ink: var(--brand-navy);
+  --bg: #f1f4f8;
   --panel: #FFFFFF;
-  --border: #dbe2e4;
-  --border-strong: #cad4d8;
-  --border-soft: #e8ece9;
-  --text: #132744;
-  --text-muted: #495E65;
-  --teal: #00665F;
-  --teal-dark: #004e49;
-  --teal-soft: #e2f2ed;
-  --blue: #2065bd;
-  --blue-soft: #E8F0FA;
-  --amber: #F7B53B;
-  --amber-soft: #F4E7C7;
+  --border: #d7e0eb;
+  --border-strong: #adbed1;
+  --border-soft: #e3eaf2;
+  --text: var(--brand-navy);
+  --text-muted: #455b75;
+  --teal: var(--brand-blue);
+  --teal-dark: var(--brand-blue-dark);
+  --teal-soft: var(--brand-blue-soft);
+  --blue: var(--brand-blue);
+  --blue-soft: var(--brand-blue-soft);
+  --amber: var(--brand-amber);
+  --amber-soft: var(--brand-amber-soft);
   --ink-on-amber: #132744;
+  --brand-mark: #143d83;
+  --brand-stripe: #558cf0;
   --radius: 16px;
   --radius-sm: 10px;
   --touch: 44px;
-  --focus: 3px solid #2065bd;
-  --shadow: 0 1px 3px rgba(19, 39, 68, 0.08), 0 4px 12px rgba(19, 39, 68, 0.06);
+  --focus: 3px solid var(--secondary);
+  --shadow: 0 2px 6px rgba(19, 39, 68, 0.07);
   --shadow-lg: 0 16px 48px rgba(19, 39, 68, 0.14);
   --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --body: 16px;
+  --font-scale: 1;
+  color-scheme: light;
+  --font-base: 16px;
+  --space-unit: 4px;
+}
+
+html.font-large { --font-scale: 1.25; }
+html.font-xl { --font-scale: 1.5; }
+
+html.font-large,
+html.font-xl {
+  font-size: calc(var(--font-base) * var(--font-scale));
+}
+
+html.font-large body,
+html.font-large p,
+html.font-large span,
+html.font-large button,
+html.font-large input,
+html.font-large select,
+html.font-large label,
+html.font-large a,
+html.font-large li {
+  font-size: max(20px, 1em);
+}
+
+html.font-xl body,
+html.font-xl p,
+html.font-xl span,
+html.font-xl button,
+html.font-xl input,
+html.font-xl select,
+html.font-xl label,
+html.font-xl a,
+html.font-xl li {
+  font-size: max(24px, 1em);
+}
+
+*:focus-visible {
+  outline: var(--focus);
+  outline-offset: 3px;
+}
+
+.a11y-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.a11y-btn {
+  min-height: 36px;
+  min-width: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.a11y-btn[aria-pressed='true'] {
+  background: var(--teal);
+  color: #fff;
+  border-color: var(--teal);
+}
+
+@media (max-width: 720px) {
+  .a11y-btn-label {
+    display: none;
+  }
 }
 
 *, *::before, *::after {
@@ -631,8 +723,7 @@ p, .route {
 
 .strip {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(58px, 1fr));
   gap: 8px;
   margin: 16px 0;
 }
@@ -1113,12 +1204,36 @@ div:has(+ .seatgrid) > span:nth-child(3) {
 }
 
 .demo-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--touch);
   background: var(--amber-soft);
   color: var(--ink-on-amber);
   border: 1px solid #d9b870;
   padding: 6px 12px;
   font-size: 13.5px;
   font-weight: 700;
+}
+
+.demo-live-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--brand-blue);
+  box-shadow: 0 0 0 0 rgba(25, 85, 187, 0.5);
+  animation: demo-live-pulse 1.8s ease-out infinite;
+}
+
+@keyframes demo-live-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(25, 85, 187, 0.45); }
+  70% { box-shadow: 0 0 0 7px rgba(25, 85, 187, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(25, 85, 187, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .demo-live-dot { animation: none; }
 }
 
 .demo-clock-pill {
@@ -1530,6 +1645,8 @@ div:has(+ .seatgrid) > span:nth-child(3) {
 }
 
 .date-track-rail-bar {
+  position: relative;
+  z-index: 5;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1566,7 +1683,7 @@ div:has(+ .seatgrid) > span:nth-child(3) {
   cursor: grabbing;
 }
 
-.date-range-slider:focus {
+.date-range-slider:focus:not(:focus-visible) {
   outline: none;
 }
 
@@ -1691,6 +1808,8 @@ div:has(+ .seatgrid) > span:nth-child(3) {
 
 .date-track-rail {
   position: relative;
+  z-index: 10;
+  isolation: isolate;
   height: 24px;
   display: flex;
   align-items: center;
@@ -1702,11 +1821,34 @@ div:has(+ .seatgrid) > span:nth-child(3) {
   left: 44px;
   right: 44px;
   top: 50%;
-  height: 3px;
+  z-index: 0;
+  height: 4px;
   transform: translateY(-50%);
-  background: linear-gradient(90deg, var(--border-strong), var(--teal), var(--border-strong));
+  /* Brand-blue gradient: keeps the date rail visible above the cover background. */
+  background: linear-gradient(
+    90deg,
+    var(--brand-blue-dark) 0%,
+    var(--brand-blue) 22%,
+    var(--brand-blue) 78%,
+    var(--brand-blue-soft) 100%
+  );
   border-radius: 999px;
-  opacity: 0.65;
+  opacity: 0.9;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand-blue) 18%, transparent);
+}
+
+.date-track-rail::after {
+  content: '';
+  position: absolute;
+  inset-inline: 40px;
+  top: 50%;
+  height: 8px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--brand-blue) 26%, transparent), transparent 70%);
+  z-index: 0;
+  pointer-events: none;
 }
 
 .date-train-glider {
@@ -1929,11 +2071,208 @@ div:has(+ .seatgrid) > span:nth-child(3) {
   }
 }
 
+/* ---------- Onboard Telemetry & Vertical Timeline (Tier 0.4) ---------- */
+.telemetry-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.speed-display {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.speed-display .value {
+  font-size: clamp(32px, 5vw, 44px);
+  font-weight: 850;
+  line-height: 1;
+  color: var(--teal);
+  letter-spacing: -0.03em;
+}
+
+.speed-display .unit {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.speed-display .max {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 750;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+  border: 1px solid #b7dfdd;
+}
+
+.distance-display {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.distance-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+.distance-meta strong {
+  color: var(--text);
+}
+
+.progress-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  accent-color: var(--teal);
+  transition: value 0.25s ease;
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  position: relative;
+  padding-left: 4px;
+}
+
+.timeline-stop {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 6px;
+  border-left: 2px solid var(--border-strong);
+  margin-left: 7px;
+  position: relative;
+}
+
+.timeline-stop:last-child {
+  border-left-color: transparent;
+}
+
+.timeline-stop .dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2.5px solid var(--border-strong);
+  margin-left: -13px;
+  flex-shrink: 0;
+}
+
+.timeline-stop.passed {
+  border-left-color: var(--teal);
+  opacity: 0.72;
+}
+
+.timeline-stop.passed .dot {
+  background: var(--teal);
+  border-color: var(--teal);
+}
+
+.timeline-stop.current {
+  background: var(--teal-soft);
+  border-radius: 8px;
+  border-left-color: var(--teal);
+}
+
+.timeline-stop.current .dot {
+  background: var(--amber);
+  border-color: var(--navy, #132744);
+  box-shadow: 0 0 0 3px rgba(247, 181, 59, 0.35);
+}
+
+.timeline-stop .info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.timeline-code {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.timeline-times {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.timeline-stop .distance {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+@keyframes pulseBadge {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+.pulse {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--amber);
+  color: var(--ink-on-amber);
+  animation: pulseBadge 1.4s ease-in-out infinite;
+}
+
+/* ===== FOCUS-VISIBLE STYLES ===== */
+*:focus-visible {
+  outline: 3px solid var(--secondary);
+  outline-offset: 2px;
+}
+
+.booking-choice:focus-visible,
+.journey-option-select:focus-visible,
+.travel-stage:focus-visible,
+.booking-seat:focus-visible,
+.quota-pill:focus-visible,
+.seg-btn:focus-visible,
+.date-stop-btn:focus-visible,
+.date-month-pill:focus-visible,
+.date-step-btn:focus-visible,
+.route-jump-btn:focus-visible {
+  outline: 3px solid var(--secondary);
+  outline-offset: 2px;
+}
+
 /* ---------- Reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
-  .date-train-glider,
-  .date-rail-thumb-badge {
+  .pulse {
+    animation: none;
+  }
+  .progress-bar {
     transition: none;
+  }
+  .route-train-marker,
+  .date-train-glider,
+  .date-rail-thumb-badge,
+  .date-train-pill,
+  .date-range-slider::-webkit-slider-thumb,
+  .date-range-slider::-moz-range-thumb {
+    transition: none;
+    animation: none;
   }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -1941,4 +2280,387 @@ div:has(+ .seatgrid) > span:nth-child(3) {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ---------- Toast ---------- */
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.booking-toast {
+  animation: slideIn 0.3s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .booking-toast {
+    animation: none;
+  }
+}
+
+/* ==========================================================================
+   Dark theme
+   ========================================================================== */
+html[data-theme='dark'] {
+  --brand-blue: #5a9bd8;
+  --brand-blue-dark: #7fb8ef;
+  --brand-blue-soft: #1e3a5f;
+  --brand-amber: #ffd37d;
+  --brand-amber-soft: #3d2b00;
+  --brand-navy: #e8f1ff;
+  --brand-mark: #6fb0ff;
+  --brand-stripe: #9ccbff;
+  --ink: #e8f1ff;
+  --ink-on-amber: #0d1b2a;
+  --bg: #0d1b2a;
+  --bg-soft: #112240;
+  --panel: #14213d;
+  --border: #2a3f5f;
+  --border-strong: #3d5a80;
+  --border-soft: #1e3350;
+  --text: #e8f1ff;
+  --text-muted: #9db4d6;
+  --teal: #4ecdc4;
+  --teal-dark: #7ee0d9;
+  --teal-soft: #1a4d4a;
+  --blue: #5a9bd8;
+  --blue-soft: #1e3a5f;
+  --amber: #ffd37d;
+  --amber-soft: #3d2b00;
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 18px 52px rgba(0, 0, 0, 0.55);
+  --focus: 3px solid #8ec5ff;
+}
+
+html[data-theme='dark'] ::selection {
+  color: #0d1b2a;
+  background: #8ec5ff;
+}
+
+html[data-theme='dark'] body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+html[data-theme='dark'] .search-cover,
+html[data-theme='dark'] .scene {
+  background: var(--bg);
+}
+
+html[data-theme='dark'] .header {
+  background: rgba(13, 27, 42, 0.86);
+  border-bottom-color: var(--border);
+  border-top-color: #3d7ab8;
+}
+
+html[data-theme='dark'] .card,
+html[data-theme='dark'] .search-panel,
+html[data-theme='dark'] .search-corridor,
+html[data-theme='dark'] .dashboard,
+html[data-theme='dark'] .breakdown,
+html[data-theme='dark'] .qr-box,
+html[data-theme='dark'] .map-wrap,
+html[data-theme='dark'] .alerts-panel,
+html[data-theme='dark'] .route-itinerary-details,
+html[data-theme='dark'] .demo-drawer,
+html[data-theme='dark'] .booking-panel,
+html[data-theme='dark'] .booking-dialog,
+html[data-theme='dark'] .travel-panel,
+html[data-theme='dark'] .travel-stages,
+html[data-theme='dark'] .route-map-status,
+html[data-theme='dark'] .booking-payment-detail {
+  background: var(--panel);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+html[data-theme='dark'] .qr-code,
+html[data-theme='dark'] .booking-ticket-code img {
+  background: #fff;
+}
+
+html[data-theme='dark'] .a11y-btn,
+html[data-theme='dark'] .lang-select,
+html[data-theme='dark'] .user-chip-btn,
+html[data-theme='dark'] .btn-outline,
+html[data-theme='dark'] .btn-close,
+html[data-theme='dark'] .choice,
+html[data-theme='dark'] .modes label,
+html[data-theme='dark'] .chip,
+html[data-theme='dark'] .quota-pill,
+html[data-theme='dark'] .seg-btn,
+html[data-theme='dark'] .date-month-pill,
+html[data-theme='dark'] .date-step-btn,
+html[data-theme='dark'] .date-stop-btn,
+html[data-theme='dark'] .date-jump-input,
+html[data-theme='dark'] .date-rail-thumb-badge,
+html[data-theme='dark'] .date-train-pill,
+html[data-theme='dark'] .seatgrid button,
+html[data-theme='dark'] .seats-grid i,
+html[data-theme='dark'] .booking-choice,
+html[data-theme='dark'] .booking-seat,
+html[data-theme='dark'] .booking-seat-key,
+html[data-theme='dark'] .results-sort-buttons button,
+html[data-theme='dark'] .journey-service-type,
+html[data-theme='dark'] .demo-clock-pill,
+html[data-theme='dark'] .alert-badge {
+  background: var(--panel);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+html[data-theme='dark'] input,
+html[data-theme='dark'] select,
+html[data-theme='dark'] textarea {
+  background: var(--panel);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+html[data-theme='dark'] input::placeholder,
+html[data-theme='dark'] textarea::placeholder {
+  color: #7f96b8;
+}
+
+html[data-theme='dark'] .btn,
+html[data-theme='dark'] .primary {
+  background: var(--teal);
+  color: #06252a;
+}
+
+html[data-theme='dark'] .btn:hover:not(:disabled),
+html[data-theme='dark'] .primary:hover:not(:disabled) {
+  background: var(--teal-dark);
+}
+
+html[data-theme='dark'] .btn:disabled,
+html[data-theme='dark'] .primary:disabled,
+html[data-theme='dark'] .btn-outline:disabled,
+html[data-theme='dark'] .btn-ghost:disabled {
+  background: #24344d;
+  color: #8297b5;
+  border-color: #2f4462;
+}
+
+html[data-theme='dark'] .btn-ghost {
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+}
+
+html[data-theme='dark'] .btn-outline:hover:not(:disabled) {
+  border-color: var(--brand-blue);
+  color: var(--brand-blue);
+  box-shadow: inset 0 0 0 1px var(--brand-blue);
+}
+
+html[data-theme='dark'] .date-month-pill[aria-pressed='true'],
+html[data-theme='dark'] .quota-pill[aria-pressed='true'],
+html[data-theme='dark'] .date-stop-btn[aria-pressed='true'],
+html[data-theme='dark'] .seg-btn[aria-pressed='true'],
+html[data-theme='dark'] .modes label:has(input:checked),
+html[data-theme='dark'] .booking-choice[aria-pressed='true'] {
+  background: var(--brand-blue-soft);
+  border-color: var(--brand-blue);
+  color: #cfe6ff;
+}
+
+html[data-theme='dark'] .date-stop-btn[aria-pressed='true'] .date-stop-date,
+html[data-theme='dark'] .date-rail-active-readout,
+html[data-theme='dark'] .date-stop-btn[aria-pressed='true'] .date-stop-day {
+  color: #cfe6ff;
+}
+
+html[data-theme='dark'] .date-stop-badge {
+  background: var(--amber);
+  color: #0d1b2a;
+}
+
+html[data-theme='dark'] .date-stop-btn[aria-pressed='true'] .date-stop-badge {
+  background: var(--brand-blue);
+  color: #06152a;
+}
+
+html[data-theme='dark'] .date-range-slider::-webkit-slider-runnable-track,
+html[data-theme='dark'] .date-range-slider::-moz-range-track {
+  background: linear-gradient(
+    90deg,
+    var(--teal) 0%,
+    var(--teal) var(--slider-pct, 0%),
+    #2a3f5f var(--slider-pct, 0%),
+    #2a3f5f 100%
+  );
+}
+
+html[data-theme='dark'] .zone {
+  background: #1b2f4d;
+  color: var(--text);
+}
+
+html[data-theme='dark'] .seats-grid i.taken,
+html[data-theme='dark'] .booking-seat.is-taken,
+html[data-theme='dark'] .seatgrid button:disabled {
+  background: #263a55 !important;
+  color: #8297b5 !important;
+  border-color: #3a5479;
+}
+
+html[data-theme='dark'] .status {
+  background: #172a44;
+  color: var(--text);
+}
+
+html[data-theme='dark'] .status.warn,
+html[data-theme='dark'] .route-delay-badge {
+  background: #3d2b00;
+  color: #ffda87;
+}
+
+html[data-theme='dark'] .status.error,
+html[data-theme='dark'] .route-device-err,
+html[data-theme='dark'] .travel-route-blocked,
+html[data-theme='dark'] .booking-dialog .status.error {
+  background: #3a1d22;
+  color: #ffb3b3;
+}
+
+html[data-theme='dark'] .call,
+html[data-theme='dark'] .demo-msg {
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+}
+
+html[data-theme='dark'] .map,
+html[data-theme='dark'] .route-map-card .map {
+  background: #12233c;
+}
+
+html[data-theme='dark'] .booking-summary-banner,
+html[data-theme='dark'] .travel-sign {
+  background: #091625;
+  color: #fff;
+}
+
+html[data-theme='dark'] .booking-summary-banner h2,
+html[data-theme='dark'] .travel-sign h1 {
+  color: #fff;
+}
+
+html[data-theme='dark'] .booking-ticket-status,
+html[data-theme='dark'] .booking-valid {
+  background: #173d2f;
+  color: #a7f3cf;
+}
+
+html[data-theme='dark'] .demo-toggle {
+  background: var(--amber);
+  color: #0d1b2a;
+  border-color: #b98a3c;
+}
+
+html[data-theme='dark'] .demo-confirm-box,
+html[data-theme='dark'] .demo-confirm-yes {
+  background: #4a1f24;
+  color: #ffb3b3;
+}
+
+html[data-theme='dark'] .demo-reset-btn {
+  color: #ffb3b3;
+  border-color: #6a343a;
+}
+
+html[data-theme='dark'] .timeline-stop .dot {
+  background: var(--panel);
+}
+
+html[data-theme='dark'] .speed-display .max {
+  border-color: var(--border);
+}
+
+html[data-theme='dark'] .mobile-bottom-nav {
+  background: rgba(13, 27, 42, 0.96);
+  border-top-color: var(--border);
+}
+
+html[data-theme='dark'] .skip {
+  background: var(--panel);
+  color: var(--text);
+}
+
+html[data-theme='dark'] .search-corridor figcaption {
+  background: #091625;
+  color: #fff;
+}
+
+html[data-theme='dark'] .booking-summary-banner p,
+html[data-theme='dark'] .travel-sign-route,
+html[data-theme='dark'] .travel-sign-context {
+  color: #cfe0f7;
+}
+
+html[data-theme='dark'] .plan-example {
+  background: #112240;
+  color: var(--text);
+}
+
+html[data-theme='dark'] .plan-response {
+  background: var(--brand-blue-soft);
+  color: var(--text);
+}
+
+html[data-theme='dark'] .train-timetable-transfer {
+  background: var(--brand-blue-soft);
+  color: var(--text);
+}
+
+html[data-theme='dark'] .journey-option-warning {
+  background: var(--amber-soft);
+  color: #ffda87;
+}
+
+html[data-theme='dark'] .route-device-meta {
+  background: var(--blue-soft);
+  color: var(--text);
+}
+
+html[data-theme='dark'] .booking-group-option {
+  background: var(--brand-blue-soft);
+}
+
+html[data-theme='dark'] .booking-payment-detail,
+html[data-theme='dark'] .booking-hold-note {
+  background: var(--bg-soft, #112240);
+  color: var(--text);
+}
+
+/* Reduced motion: honour both the OS setting and the in-app preference. */
+@media (prefers-reduced-motion: reduce) {
+  .reveal,
+  .reveal.is-visible {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}
+
+html.reduce-motion .reveal,
+html.reduce-motion .animate-fade-up {
+  opacity: 1 !important;
+  transform: none !important;
+  transition: none !important;
+  animation: none !important;
+}
+
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
