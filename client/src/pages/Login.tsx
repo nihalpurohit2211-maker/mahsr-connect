@@ -1,6 +1,7 @@
 import "./booking.css";
 import { useState } from 'react';
 import { useApp } from '../context/AppContext';
+import Icon from '../components/Icon';
 
 export interface LoginProps {
   navigate: (to: string) => void;
@@ -36,10 +37,13 @@ export default function Login({ navigate }: LoginProps) {
     <div className="wrap booking-page booking-login">
       <div className="booking-login-intro">
         <header className="booking-heading">
-          <h1>Sign in to MAHSR Connect</h1>
-          <p>Use a demo profile to fill in your passenger name at checkout and keep your trip profile handy.</p>
+          <h1>Demo session profile</h1>
+          <p>Choose a local demo passenger profile to prefill passenger details and keep your trip history on this browser.</p>
         </header>
-        <p className="status warn booking-login-notice"><strong>Demo sign-in.</strong> No real Google credentials are requested or sent.</p>
+        <p className="status warn booking-login-notice">
+          <Icon name="shield" size={16} />{' '}
+          <strong>Local demo session only.</strong> No real Google OAuth, password, or external account authentication is performed.
+        </p>
         <img className="booking-login-art" src="/art/boisar-platform.jpg" alt="Boisar station platform" />
       </div>
 
@@ -50,7 +54,7 @@ export default function Login({ navigate }: LoginProps) {
               <span className="booking-avatar" aria-hidden="true">{user.initials}</span>
               <div>
                 <h2 id="login-account-title">{user.name}</h2>
-                <p>{user.email} · Google Demo</p>
+                <p>{user.email} · Local Demo Profile</p>
               </div>
             </div>
           </div>
@@ -106,19 +110,19 @@ export default function Login({ navigate }: LoginProps) {
               />
             </div>
             <div className="field">
-              <label htmlFor="login-email">Gmail address</label>
+              <label htmlFor="login-email">Email address (local demo only)</label>
               <input
                 id="login-email"
                 type="email"
                 autoComplete="email"
-                placeholder="meera.patel@gmail.com"
+                placeholder="meera.patel@example.com"
                 value={customEmail}
                 required
                 onChange={(event) => setCustomEmail(event.target.value)}
               />
             </div>
             <button type="submit" className="btn" disabled={!customName.trim() || !customEmail.trim()}>
-              Continue with Google (Demo)
+              Continue with demo profile
             </button>
           </form>
         </section>

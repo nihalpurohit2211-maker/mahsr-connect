@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { getHistory, clearHistory, type JourneyHistoryEntry, type HistoryStatus } from '../utils/history';
 import EmptyState from '../components/EmptyState';
+import Icon from '../components/Icon';
 
 type Filter = 'all' | HistoryStatus;
 type Sort = 'recent' | 'date' | 'fare';
@@ -110,7 +111,7 @@ export default function History({ navigate }: { navigate: (to: string) => void }
 
       {entries.length === 0 ? (
         <EmptyState
-          icon="🧳"
+          icon=""
           title="No journeys in your history"
           message="Once you book a sample journey, its ticket, times and live status will be saved here automatically."
           actionLabel="Search the corridor"
@@ -136,10 +137,7 @@ export default function History({ navigate }: { navigate: (to: string) => void }
             <div className="history-tools">
               <label className="history-search">
                 <span className="sr-only">Search journeys</span>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                  <circle cx="11" cy="11" r="7.5" />
-                  <path d="m21 21-4.4-4.4" />
-                </svg>
+                <Icon name="search" size={16} />
                 <input
                   type="search"
                   value={query}
@@ -162,7 +160,7 @@ export default function History({ navigate }: { navigate: (to: string) => void }
 
           {visible.length === 0 ? (
             <EmptyState
-              icon="🔎"
+              icon=""
               title="No journeys match those filters"
               message="Try a different status or clear the search text."
               actionLabel="Reset filters"
