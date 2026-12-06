@@ -3,8 +3,13 @@ import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 import { useDictation } from '../hooks/useDictation';
 import Icon from '../components/Icon';
-import { VoiceController, selectTtsVoice, type VoiceSelectionResult } from '../voice/controller';
-import { STATION_NAMES } from '../voice/nlu';
+import {
+  VoiceController,
+  selectTtsVoice,
+  type VoiceEngineInfo,
+  type VoiceSelectionResult,
+} from '../voice/controller';
+import { parseUtterance, STATION_NAMES } from '../voice/nlu';
 import { createInitialVoiceState, voiceReducer } from '../voice/reducer';
 import type {
   BookingStage,
@@ -209,6 +214,11 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
   const [voiceSessionActive, setVoiceSessionActive] = useState(false);
   const [screenReaderMode, setScreenReaderMode] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
+  const [voiceEngine, setVoiceEngine] = useState<VoiceEngineInfo>({
+    sarvamConfigured: false,
+    provider: 'browser-fallback',
+    checked: false,
+  });
   const [voiceInfo, setVoiceInfo] = useState<VoiceSelectionResult>(() => {
     const voices =
       typeof window !== 'undefined' && 'speechSynthesis' in window
@@ -233,6 +243,7 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
 
   const [bookingBusy, setBookingBusy] = useState(false);
   const [bookingError, setBookingError] = useState('');
+  const [expressAutoBookPending, setExpressAutoBookPending] = useState(false);
 
   const [textInput, setTextInput] = useState('');
   const [speakNonce, setSpeakNonce] = useState(0);
@@ -261,8 +272,14 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
   const recognitionSupported = useMemo(() => {
     if (typeof window === 'undefined') return false;
     const w = window as unknown as Record<string, unknown>;
-    return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
-  }, []);
+    const hasWebSpeech = Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+    const hasMediaRecorder =
+      voiceEngine.sarvamConfigured &&
+      typeof MediaRecorder !== 'undefined' &&
+      typeof navigator !== 'undefined' &&
+      Boolean(navigator.mediaDevices?.getUserMedia);
+    return hasWebSpeech || hasMediaRecorder;
+  }, [voiceEngine.sarvamConfigured]);
 
   const appendTranscript = useCallback((role: TranscriptEntry['role'], text: string) => {
     const cleaned = text.trim();
@@ -306,6 +323,9 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
         onVoiceInfo: (info) => {
           setVoiceInfo(info);
         },
+        onEngineChange: (info) => {
+          setVoiceEngine(info);
+        },
       },
       {
         lang: initialVoiceLang,
@@ -314,6 +334,7 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
       }
     );
     controllerRef.current = ctrl;
+    setVoiceEngine(ctrl.getEngineInfo());
 
     const refreshVoices = () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -657,6 +678,44 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
     seatPlans.length > 0 &&
     seatPlans.every((p) => p.picks.length === (voiceState.slots.party || 1));
 
+  // Express "select all and book" pipeline: auto-pick best option & seats, then submit booking
+  useEffect(() => {
+    if (!expressAutoBookPending) return;
+    if (voiceState.stage === 'booked' || searchError || seatsError || bookingError) {
+      setExpressAutoBookPending(false);
+      return;
+    }
+    if (!voiceState.slots.selectedOptionId && voiceState.options.length > 0 && !searchBusy) {
+      dispatch({ type: 'EXPRESS_SELECT_ALL_AND_BOOK', demoToday, autoBook: false });
+      return;
+    }
+    if (
+      voiceState.slots.selectedOptionId &&
+      selectedJourney &&
+      seatsComplete &&
+      !seatsBusy &&
+      !voiceState.readyToBook &&
+      !bookingInFlightRef.current
+    ) {
+      setExpressAutoBookPending(false);
+      dispatch({ type: 'EXPRESS_SELECT_ALL_AND_BOOK', demoToday, autoBook: true });
+    }
+  }, [
+    expressAutoBookPending,
+    voiceState.stage,
+    voiceState.slots.selectedOptionId,
+    voiceState.options.length,
+    voiceState.readyToBook,
+    selectedJourney,
+    seatsComplete,
+    searchBusy,
+    seatsBusy,
+    searchError,
+    seatsError,
+    bookingError,
+    demoToday,
+  ]);
+
   // Execute api.hold + api.book ONLY after explicit unambiguous confirmation (readyToBook === true)
   useEffect(() => {
     if (!voiceState.readyToBook || bookingInFlightRef.current) return;
@@ -772,14 +831,92 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
     setActiveTripId,
   ]);
 
-  // Unified text + voice validation pipeline
+  // Unified text + voice validation pipeline (deterministic NLU + optional server LLM enrichment)
   const submitUtterance = (raw: string) => {
     const cleaned = raw.trim();
     if (!cleaned) return;
     setTextInput('');
     appendTranscript('you', cleaned);
+    const preParsed = parseUtterance(cleaned, {
+      lang: voiceState.slots.lang,
+      stage: voiceState.stage,
+      pendingQuestion: voiceState.pendingQuestion,
+      demoToday,
+    });
+    if (preParsed.expressBook) {
+      setExpressAutoBookPending(true);
+    }
     dispatch({ type: 'UTTERANCE', text: cleaned, demoToday });
+
+    const wordCount = cleaned.split(/\s+/).length;
+    const isPlanningStage = ['origin', 'destination', 'date', 'party', 'class', 'mode', 'options'].includes(
+      voiceState.stage
+    );
+    if (wordCount >= 3 && isPlanningStage) {
+      const history = transcript
+        .slice(-6)
+        .map((m) => ({ role: m.role === 'you' ? ('user' as const) : ('assistant' as const), content: m.text }));
+      api
+        .guide({ query: cleaned, history, tripId: activeTripId })
+        .then((res) => {
+          const pf = res?.parsedFields;
+          if (!pf) return;
+          const parts: string[] = [];
+          if (pf.from && !voiceState.slots.from) parts.push(`from ${pf.from}`);
+          if (pf.to && !voiceState.slots.to) parts.push(`to ${pf.to}`);
+          if (pf.date && !voiceState.slots.date) parts.push(pf.date);
+          if (pf.party && !voiceState.slots.party) parts.push(`${pf.party} passengers`);
+          if (pf.classId && !voiceState.slots.classId) parts.push(pf.classId);
+          if (parts.length > 0) {
+            dispatch({ type: 'UTTERANCE', text: parts.join(' '), demoToday });
+          } else if (res.spoken && res.provider && res.provider !== 'rules') {
+            appendTranscript('guide', res.spoken);
+            if (voiceSessionActiveRef.current && !screenReaderRef.current) {
+              void controllerRef.current?.speak(res.spoken, { resumeListening: true });
+            }
+          }
+        })
+        .catch(() => {
+          // Local deterministic reducer already handled the utterance
+        });
+    }
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      const t = window.setTimeout(() => handleStartVoice(), 180);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onSpacebar = () => {
+      if (
+        !voiceSessionActiveRef.current ||
+        voiceState.paused ||
+        voiceState.stopped ||
+        controllerState === 'idle' ||
+        controllerState === 'paused' ||
+        controllerState === 'stopped' ||
+        controllerState === 'recoverable_error'
+      ) {
+        if (voiceState.paused) {
+          handleResumeVoice();
+        } else {
+          handleStartVoice();
+        }
+      } else {
+        handlePauseVoice();
+      }
+    };
+    window.addEventListener('mahsr:voice-spacebar', onSpacebar);
+    return () => window.removeEventListener('mahsr:voice-spacebar', onSpacebar);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceState.paused, voiceState.stopped, controllerState]);
 
   const handleStartVoice = () => {
     if (dictation.status === 'listening') dictation.abort();
@@ -792,7 +929,16 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
     } else if (voiceState.paused || voiceState.stopped) {
       dispatch({ type: 'UTTERANCE', text: 'resume', demoToday });
     }
+    if (screenReaderRef.current) {
+      void controllerRef.current?.startListening();
+    }
     setSpeakNonce((n) => n + 1);
+  };
+
+  const handleExpressSelectAllAndBook = () => {
+    setBookingError('');
+    setExpressAutoBookPending(true);
+    dispatch({ type: 'EXPRESS_SELECT_ALL_AND_BOOK', demoToday, autoBook: true });
   };
 
   const handlePauseVoice = () => {
@@ -802,9 +948,15 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
   };
 
   const handleResumeVoice = () => {
+    if (dictation.status === 'listening') dictation.abort();
+    setControllerError('');
     setVoiceSessionActive(true);
     dispatch({ type: 'UTTERANCE', text: 'resume', demoToday });
-    void controllerRef.current?.resume();
+    if (screenReaderRef.current) {
+      void controllerRef.current?.resume();
+    } else {
+      setSpeakNonce((n) => n + 1);
+    }
   };
 
   const handleStopVoice = () => {
@@ -905,9 +1057,18 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
                 Stage: {STAGE_STEPS[currentStageIdx]?.label || voiceState.stage}
               </span>
               <span className="guided-voice-cap">
-                {recognitionSupported ? 'Browser mic ready' : 'Mic unavailable (type below)'} · TTS:{' '}
+                <strong>
+                  {voiceEngine.sarvamConfigured
+                    ? 'Sarvam AI (Bulbul + Saarika)'
+                    : 'Browser Web Speech (add SARVAM_API_KEY for Sarvam AI)'}
+                </strong>{' '}
+                · {recognitionSupported ? 'Mic ready' : 'Mic unavailable (type below)'} · TTS:{' '}
                 {voiceInfo.targetLang}{' '}
-                {voiceInfo.availableForLang ? '(voice available)' : '(fallback voice)'}
+                {voiceEngine.sarvamConfigured
+                  ? '(Sarvam WAV)'
+                  : voiceInfo.availableForLang
+                    ? '(voice available)'
+                    : '(fallback voice)'}
               </span>
             </div>
 
@@ -931,14 +1092,23 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
             ) : null}
 
             <div className="guided-controls-bar">
-              {!voiceSessionActive || voiceState.paused || voiceState.stopped ? (
+              {!voiceSessionActive ||
+              voiceState.paused ||
+              voiceState.stopped ||
+              controllerState === 'recoverable_error' ? (
                 <button
                   type="button"
                   className="btn btn-primary"
                   onClick={voiceState.paused ? handleResumeVoice : handleStartVoice}
                 >
                   <Icon name="mic" size={18} />
-                  <span>{voiceState.paused ? 'Resume voice' : 'Start voice booking'}</span>
+                  <span>
+                    {controllerState === 'recoverable_error'
+                      ? 'Retry mic'
+                      : voiceState.paused
+                        ? 'Resume voice'
+                        : 'Start voice booking'}
+                  </span>
                 </button>
               ) : (
                 <button type="button" className="btn btn-outline" onClick={handlePauseVoice}>
@@ -974,6 +1144,17 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
 
               <button type="button" className="btn btn-ghost" onClick={handleReset}>
                 Start over
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleExpressSelectAllAndBook}
+                disabled={bookingBusy || voiceState.stage === 'booked'}
+                title="Auto-fill route, train, seats, and first/last mile, then book"
+              >
+                <Icon name="check" size={18} />
+                <span>Select all &amp; book</span>
               </button>
             </div>
 

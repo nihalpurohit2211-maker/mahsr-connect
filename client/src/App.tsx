@@ -178,11 +178,40 @@ export default function App() {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         focusSearch();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
+        event.preventDefault();
+        if (window.location.pathname === '/guide') {
+          window.dispatchEvent(new CustomEvent('mahsr:voice-spacebar'));
+        } else {
+          navigate('/guide?autostart=1');
+        }
+        return;
+      }
+      if (event.code === 'Space' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        const target = event.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase() || '';
+        const isInteractive =
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          tag === 'button' ||
+          tag === 'a' ||
+          Boolean(target?.isContentEditable) ||
+          Boolean(target?.closest('button, a, [role="button"], [role="tab"], [role="checkbox"], [role="switch"]'));
+        if (isInteractive) return;
+        event.preventDefault();
+        if (window.location.pathname === '/guide') {
+          window.dispatchEvent(new CustomEvent('mahsr:voice-spacebar'));
+        } else {
+          navigate('/guide?autostart=1');
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [focusSearch]);
+  }, [focusSearch, navigate]);
 
   useEffect(() => {
     if (!ready || !fullDemo || !pathname.startsWith('/ticket/') || !activeTripId || demoError) return;

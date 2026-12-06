@@ -660,7 +660,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.location.href = '/';
   }, [scenario, user]);
 
+  const sarvamAudioRef = useRef<HTMLAudioElement | null>(null);
+  const sarvamEnabledRef = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    fetch('/api/voice/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data.sarvamConfigured === 'boolean') {
+          sarvamEnabledRef.current = data.sarvamConfigured;
+        }
+      })
+      .catch(() => {
+        sarvamEnabledRef.current = false;
+      });
+  }, []);
+
   const stopSpeaking = useCallback(() => {
+    if (sarvamAudioRef.current) {
+      try {
+        sarvamAudioRef.current.pause();
+        sarvamAudioRef.current.src = '';
+      } catch {
+        // ignore
+      }
+      sarvamAudioRef.current = null;
+    }
     if (ttsSupported) {
       try {
         window.speechSynthesis.cancel();
@@ -676,23 +701,61 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (text: string) => {
       if (!text) return;
       setLastSpoken(text);
-      if (!ttsSupported) return;
-      try {
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(text);
-        u.lang = LANG_LABELS[lang].speechLang;
-        u.rate = 0.96;
-        u.onstart = () => setSpeaking(true);
-        u.onend = () => setSpeaking(false);
-        u.onerror = () => setSpeaking(false);
-        utteranceRef.current = u;
+      stopSpeaking();
+
+      const fallbackBrowserSpeak = () => {
+        if (!ttsSupported) {
+          setSpeaking(false);
+          return;
+        }
+        try {
+          window.speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = LANG_LABELS[lang].speechLang;
+          u.rate = 0.96;
+          u.onstart = () => setSpeaking(true);
+          u.onend = () => setSpeaking(false);
+          u.onerror = () => setSpeaking(false);
+          utteranceRef.current = u;
+          setSpeaking(true);
+          window.speechSynthesis.speak(u);
+        } catch {
+          setSpeaking(false);
+        }
+      };
+
+      if (sarvamEnabledRef.current === true) {
         setSpeaking(true);
-        window.speechSynthesis.speak(u);
-      } catch {
-        setSpeaking(false);
+        fetch('/api/voice/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, lang }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data && data.audioBase64 && !data.fallback) {
+              const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
+              sarvamAudioRef.current = audio;
+              audio.onended = () => {
+                sarvamAudioRef.current = null;
+                setSpeaking(false);
+              };
+              audio.onerror = () => {
+                sarvamAudioRef.current = null;
+                fallbackBrowserSpeak();
+              };
+              audio.play().catch(() => fallbackBrowserSpeak());
+              return;
+            }
+            fallbackBrowserSpeak();
+          })
+          .catch(() => fallbackBrowserSpeak());
+        return;
       }
+
+      fallbackBrowserSpeak();
     },
-    [lang, ttsSupported]
+    [lang, ttsSupported, stopSpeaking]
   );
 
   useEffect(() => {

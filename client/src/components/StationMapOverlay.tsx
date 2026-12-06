@@ -12,6 +12,7 @@ export interface StationMapOverlayProps {
   bookedSeat?: string;
   liftClosed?: boolean;
   onSelectNode?: (nodeId: string) => void;
+  variant?: '2d' | '3d';
 }
 
 interface RawNode {
@@ -45,6 +46,67 @@ const STATION_ART_MAPS: Record<string, { src: string; alt: string }> = {
   },
 };
 
+const STATION_3D_MAPS: Record<string, { src: string; alt: string; perspective?: boolean; anchors?: Record<string, [number, number]> }> = {
+  BSR: {
+    src: '/art/stations/bsr-3d.jpg',
+    alt: 'Boisar High-Speed Rail Station 3D isometric cutaway model',
+    anchors: {
+      taxi: [190, 420],
+      parking: [165, 315],
+      east: [325, 325],
+      security: [430, 345],
+      help: [395, 385],
+      lift: [500, 290],
+      stairs: [565, 255],
+      concourse: [600, 215],
+      g1: [690, 185],
+      g2: [735, 235],
+      p1C: [770, 140],
+      p1D: [815, 125],
+      p1E: [860, 110],
+      p2A: [810, 240],
+      p2B: [855, 220],
+      p2C: [900, 200],
+    },
+  },
+  M: {
+    src: '/art/stations/m-bkc-3d.jpg',
+    alt: 'Mumbai BKC High-Speed Rail Terminal 3D isometric cutaway model',
+    anchors: {
+      plaza: [505, 130],
+      conc: [495, 235],
+      esc_l1: [480, 270],
+      esc_l2: [525, 330],
+      lift_l1: [635, 245],
+      lift_l2: [645, 345],
+      p1A: [365, 405],
+      p1B: [425, 425],
+      p2A: [545, 455],
+      p2B: [615, 430],
+    },
+  },
+  ADI: {
+    src: '/art/stations/adi-3d.jpg',
+    alt: 'Ahmedabad High-Speed Rail Arrival Terminal 3D isometric cutaway model',
+    anchors: {
+      p1: [305, 135],
+      p1A: [265, 150],
+      p1B: [350, 120],
+      lift: [450, 205],
+      esc: [425, 255],
+      concourse: [555, 285],
+      exit: [640, 360],
+      bus: [255, 425],
+      cab: [755, 420],
+    },
+  },
+  SRT: {
+    src: '/art/stations/srt-map.jpg',
+    alt: 'Surat High-Speed Rail Interchange 3D perspective architectural view',
+    perspective: true,
+  },
+};
+
 const STATION_GEO_FALLBACK: Record<string, { lat: number; lng: number }> = {
   BSR: { lat: 19.8015, lng: 72.7512 },
   SRT: { lat: 21.1702, lng: 72.8311 },
@@ -63,6 +125,9 @@ function escHtml(s: string): string {
 
 function IllustratedStationMap({
   art,
+  is3d,
+  perspective,
+  anchors,
   stationData,
   routeData,
   userLandmarkNodeId,
@@ -71,28 +136,39 @@ function IllustratedStationMap({
   bookedSeat,
   liftClosed = false,
   onSelectNode,
-}: StationMapOverlayProps & { art: { src: string; alt: string } }) {
+}: StationMapOverlayProps & {
+  art: { src: string; alt: string };
+  is3d?: boolean;
+  perspective?: boolean;
+  anchors?: Record<string, [number, number]>;
+}) {
   const station = stationData?.station;
   const rawNodes = (station?.nodes || []) as RawNode[];
   const platforms = station?.platforms || [];
 
   const projectSvg = useMemo(() => {
-    if (rawNodes.length === 0) {
-      return (_x: number, _y: number) => ({ x: 500, y: 280 });
-    }
-    const xs = rawNodes.map((n) => n.x);
-    const ys = rawNodes.map((n) => n.y);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
-    const spanX = Math.max(120, maxX - minX);
-    const spanY = Math.max(100, maxY - minY);
-    return (x: number, y: number) => ({
-      x: 110 + ((x - minX) / spanX) * 780,
-      y: 78 + ((y - minY) / spanY) * 404,
-    });
-  }, [rawNodes]);
+    const fallbackProject = (x: number, y: number) => {
+      if (rawNodes.length === 0) return { x: 500, y: 280 };
+      const xs = rawNodes.map((n) => n.x);
+      const ys = rawNodes.map((n) => n.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const spanX = Math.max(120, maxX - minX);
+      const spanY = Math.max(100, maxY - minY);
+      return {
+        x: 110 + ((x - minX) / spanX) * 780,
+        y: 78 + ((y - minY) / spanY) * 404,
+      };
+    };
+    return (x: number, y: number, nodeId?: string) => {
+      if (nodeId && anchors && anchors[nodeId]) {
+        return { x: anchors[nodeId][0], y: anchors[nodeId][1] };
+      }
+      return fallbackProject(x, y);
+    };
+  }, [rawNodes, anchors]);
 
   const routeSet = useMemo(() => new Set(routeData?.nodes || []), [routeData]);
   const startId = userLandmarkNodeId || routeData?.startNode;
@@ -104,7 +180,7 @@ function IllustratedStationMap({
     }
     return routeData.coordinates
       .map((pt) => {
-        const p = projectSvg(pt.x, pt.y);
+        const p = projectSvg(pt.x, pt.y, pt.id);
         return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
       })
       .join(' ');
@@ -118,7 +194,7 @@ function IllustratedStationMap({
         borderRadius: 10,
         overflow: 'hidden',
         border: '1px solid #D8E0E8',
-        background: '#F5F7FA',
+        background: is3d ? '#E9EEF5' : '#F5F7FA',
       }}
     >
       <div
@@ -128,6 +204,8 @@ function IllustratedStationMap({
           aspectRatio: '16 / 9',
           minHeight: 280,
           overflow: 'hidden',
+          transform: perspective ? 'perspective(1050px) rotateX(28deg) scale(1.04)' : undefined,
+          transformOrigin: 'center 62%',
         }}
       >
         <img
@@ -160,7 +238,7 @@ function IllustratedStationMap({
           {platforms.map((plat) => {
             const pNodes = rawNodes.filter((n) => n.type === 'platform' && n.platform === plat.id);
             if (pNodes.length === 0) return null;
-            const pts = pNodes.map((n) => projectSvg(n.x, n.y));
+            const pts = pNodes.map((n) => projectSvg(n.x, n.y, n.id));
             const avgX = pts.reduce((s, p) => s + p.x, 0) / pts.length;
             const avgY = pts.reduce((s, p) => s + p.y, 0) / pts.length;
             const active = pNodes.some((n) => n.id === endId || routeSet.has(n.id));
@@ -216,7 +294,7 @@ function IllustratedStationMap({
 
           {/* Interactive nodes & callouts */}
           {rawNodes.map((node) => {
-            const pos = projectSvg(node.x, node.y);
+            const pos = projectSvg(node.x, node.y, node.id);
             const isStart = node.id === startId;
             const isTarget = node.id === endId;
             const isOnRoute = routeSet.has(node.id);
@@ -302,7 +380,8 @@ function IllustratedStationMap({
         }}
       >
         <span>
-          <strong style={{ color: '#10243B' }}>{station?.name}</strong> · Architectural station illustration with live path overlay (not to scale)
+          <strong style={{ color: '#10243B' }}>{station?.name}</strong> ·{' '}
+          {is3d ? '3D isometric cutaway model with live directional overlay (not to scale)' : 'Architectural 2D station plan with live path overlay (not to scale)'}
         </span>
         {routeData?.reachable && routeData.totalMinutes != null && (
           <strong style={{ color: '#0756C9' }}>
@@ -326,10 +405,24 @@ export default function StationMapOverlay(props: StationMapOverlayProps) {
     onSelectNode,
   } = props;
   const station = stationData?.station;
-  const art = station?.id ? STATION_ART_MAPS[station.id] : undefined;
+  const variant = props.variant || '3d';
+  const art3d = station?.id ? STATION_3D_MAPS[station.id] : undefined;
+  const art2d = station?.id ? STATION_ART_MAPS[station.id] : undefined;
 
-  if (art) {
-    return <IllustratedStationMap {...props} art={art} />;
+  if (variant === '3d' && art3d) {
+    return (
+      <IllustratedStationMap
+        {...props}
+        art={art3d}
+        is3d={true}
+        perspective={art3d.perspective}
+        anchors={art3d.anchors}
+      />
+    );
+  }
+
+  if (art2d) {
+    return <IllustratedStationMap {...props} art={art2d} />;
   }
 
   const rawNodes = (station?.nodes || []) as RawNode[];

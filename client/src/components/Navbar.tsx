@@ -97,7 +97,11 @@ export default function Navbar({
           onClick={onVoiceToggle}
           aria-pressed={speaking}
           aria-label={speaking ? 'Stop voice guide' : t('nav.voiceGuide')}
-          title={speaking ? 'Stop voice guide' : 'Read the current page summary aloud'}
+          title={
+            speaking
+              ? 'Stop voice guide (Ctrl+B)'
+              : 'Read the current page summary aloud · Press Ctrl+B for Voice Assistant'
+          }
         >
           <Icon name={speaking ? 'audio-off' : 'audio'} size={18} />
           <span className="voice-nav-label">{speaking ? 'Stop voice' : t('nav.voiceGuide')}</span>

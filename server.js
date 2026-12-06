@@ -33,6 +33,8 @@ const { normalizeAccessibilityProfile, computeConvenienceScore } = require('./se
 const servicesDomain = require('./server/services-domain');
 const stationRegistry = require('./data/stations');
 const stationGraph = require('./server/stations/graphEngine');
+const dbNeon = require('./server/db-neon');
+const sarvam = require('./server/sarvam');
 
 const { hhmmToMinutes, minutesToHhmm } = provider;
 
@@ -104,7 +106,9 @@ function transaction(fn) {
 
 function saveDb() {
   try {
-    fs.writeFileSync(DB_PATH, Buffer.from(db.export()));
+    const buf = Buffer.from(db.export());
+    fs.writeFileSync(DB_PATH, buf);
+    dbNeon.saveNeonSnapshot(buf);
   } catch (e) {
     console.warn('db save failed:', e.message);
   }
@@ -275,8 +279,8 @@ function createTables() {
 
 async function openDb() {
   const SQL = await initSqlJs();
-  let existing = null;
-  if (fs.existsSync(DB_PATH)) {
+  let existing = await dbNeon.loadNeonSnapshot();
+  if (!existing && fs.existsSync(DB_PATH)) {
     existing = fs.readFileSync(DB_PATH);
   }
   db = new SQL.Database(existing);
@@ -1043,6 +1047,7 @@ function buildExplain(j) {
 // ---- Express app ----
 const app = express();
 app.use(cors());
+app.use('/api/voice/stt', express.json({ limit: '8mb' }));
 app.use(express.json());
 app.use((err, req, res, next) => {
   if (err && err.type === 'entity.parse.failed') {
@@ -1057,7 +1062,12 @@ app.use((err, req, res, next) => {
 // health
 app.get('/api/health', (req, res) => {
   const ds = getDemoState();
-  res.json({ ok: true, demoDate: DEMO_DATE, clock: ds.clock });
+  res.json({
+    ok: true,
+    demoDate: DEMO_DATE,
+    clock: ds.clock,
+    storage: dbNeon.isNeonEnabled() ? 'neon-postgres' : 'sql.js',
+  });
 });
 
 // scenario / reference data
@@ -3148,6 +3158,39 @@ app.post('/api/support/cases', (req, res) => {
     });
   } catch (_) {
     res.status(500).json({ error: 'failed to create support case' });
+  }
+});
+
+// Sarvam AI voice status, TTS (Bulbul), and STT (Saarika) endpoints
+app.get('/api/voice/status', (req, res) => {
+  res.json(sarvam.getVoiceStatus());
+});
+
+app.post('/api/voice/tts', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await sarvam.synthesizeSpeech({
+      text: body.text,
+      lang: body.lang,
+      speaker: body.speaker,
+    });
+    return res.status(result.status || (result.ok ? 200 : 502)).json(result);
+  } catch (_) {
+    return res.status(200).json({ ok: true, provider: 'browser-fallback', fallback: true });
+  }
+});
+
+app.post('/api/voice/stt', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await sarvam.transcribeSpeech({
+      audioBase64: body.audioBase64,
+      mimeType: body.mimeType,
+      lang: body.lang,
+    });
+    return res.status(result.status || (result.ok ? 200 : 502)).json(result);
+  } catch (_) {
+    return res.status(200).json({ ok: true, provider: 'browser-fallback', fallback: true });
   }
 });
 

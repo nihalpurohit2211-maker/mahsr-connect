@@ -183,6 +183,7 @@ export interface NluResult {
     moreOptions?: boolean;
   };
   seatAction?: 'accept' | 'next' | 'manual';
+  expressBook?: boolean;
   isCorrection: boolean;
   globalIntent?: GlobalIntent;
   unsupportedCommand: boolean;
@@ -231,4 +232,5 @@ export type VoiceAction =
   | { type: 'SET_ACCESSIBILITY'; prefs: Partial<VoiceAccessibilityPrefs> }
   | { type: 'ADVANCE_STAGE'; stage: BookingStage }
   | { type: 'CLEAR_READY_TO_BOOK' }
+  | { type: 'EXPRESS_SELECT_ALL_AND_BOOK'; demoToday?: string; autoBook?: boolean }
   | { type: 'RESET' };

@@ -468,6 +468,27 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
   const exitLabel = scenario?.arrival?.exit || 'Exit 2';
   const pickupBay = scenario?.arrival?.pickup || 'Bay B';
 
+  const isJourneyModeActive = phase === 'onboard' || demoState.stageIndex >= 2;
+  const ob = trip?.onboardProgress;
+  const originCode = first?.fromStation || first?.from || 'BSR';
+  const destCode = last?.toStation || last?.to || 'ADI';
+  const destName = STOPS[destCode] || destCode;
+  const jmNextStation =
+    ob?.nextStop ||
+    (uniqueLegs.length === 1 && first?.serviceId === 'H1' && nowMin < toMinutes('09:40')
+      ? 'Surat'
+      : destName);
+  const jmCurrentLocation =
+    ob?.section ||
+    (phase === 'arrival'
+      ? `${destName} (${exitLabel}, ${pickupBay})`
+      : phase === 'onboard'
+      ? `En route ${STOPS[originCode] || originCode} → ${jmNextStation}`
+      : `${STOPS[originCode] || originCode} (Platform ${platform}, Zone ${zone})`);
+  const jmNextEta =
+    (delayMinutes > 0 ? ob?.delayedEta : ob?.eta) ||
+    (jmNextStation === 'Surat' ? addMinutes('09:40', delayMinutes) : delayedArr);
+
   const chronologicalSteps = [
     {
       time: leaveByTime,
@@ -614,6 +635,45 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
         </div>
 
         <div className="travel-body">
+          {/* Journey Mode Active Banner (PS §3F) */}
+          {isJourneyModeActive && (
+            <section className="travel-panel travel-mb-md" aria-label="Journey Mode Active">
+              <div className="travel-row-between travel-mb-sm">
+                <div className="travel-inline-icon">
+                  <span className="travel-sim-badge">
+                    <Icon name="train" size={14} />
+                    Journey Mode Active
+                  </span>
+                  <span className="travel-text-muted tabular">
+                    {delayMinutes > 0 ? `+${delayMinutes} min delay` : 'Live · On schedule'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => navigate(`/onboard/${resolvedTripId}`)}
+                >
+                  <Icon name="train" size={18} />
+                  Open Live Journey Mode
+                </button>
+              </div>
+              <div className="breakdown travel-mb-0">
+                <div className="breakdown-row">
+                  <span>Current Location → Next Station → ETA</span>
+                  <strong className="tabular">
+                    {jmCurrentLocation} → {jmNextStation} → {jmNextEta} IST
+                  </strong>
+                </div>
+                <div className="breakdown-row travel-no-border">
+                  <span>Destination · Coach · Seat</span>
+                  <strong className="tabular">
+                    {destName} · Coach {bookedCoach} · Seat {bookedSeat}
+                  </strong>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* Superseded Platform Banner */}
           {platformChanged && (
             <div className="status warn travel-mt-0 travel-mb-md" role="status">

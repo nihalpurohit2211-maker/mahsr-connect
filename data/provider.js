@@ -113,7 +113,19 @@ function getInitialClock() {
   return scenario.clock || '07:35';
 }
 
-const PLAYABLE_STATIONS = new Set(['BSR', 'SRT', 'ADI']);
+const PLAYABLE_STATIONS = new Set([
+  'M',
+  'THN',
+  'VIR',
+  'BSR',
+  'VAP',
+  'BLM',
+  'SRT',
+  'BRC',
+  'VDD',
+  'AND',
+  'ADI',
+]);
 
 function isPlayableStation(id) {
   return PLAYABLE_STATIONS.has(id);

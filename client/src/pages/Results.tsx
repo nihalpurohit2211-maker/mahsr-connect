@@ -50,7 +50,7 @@ function railChip(t: string) {
   const isBullet = t === 'bullet';
   return (
     <span className={isBullet ? 'journey-service-type is-bullet' : 'journey-service-type is-local'}>
-      {isBullet ? 'Bullet' : 'Local'}
+      {isBullet ? 'Bullet Train' : 'Feeder to Bullet'}
     </span>
   );
 }
@@ -139,7 +139,7 @@ function TrainTimetable({ legs, interchange }: { legs: JourneyLeg[]; interchange
               <p className="train-timetable-service">
                 <strong>{leg.serviceName || leg.serviceId}</strong>{' '}
                 <span className="train-timetable-meta">
-                  ({leg.railType === 'bullet' ? 'Bullet' : 'Local'} · {fmtFare(leg.fare)})
+                  ({leg.railType === 'bullet' ? 'Bullet Train' : 'Feeder to Bullet'} · {fmtFare(leg.fare)})
                 </span>
               </p>
               <ol className="train-timetable-stops">
@@ -368,7 +368,7 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
           <summary>
             <span>Filters and feeders</span>
             <span className="results-mode">
-              {mode === 'bullet' ? 'Bullet only' : mode === 'regular' ? 'Local only' : 'Bullet and local'}
+              {mode === 'bullet' ? 'Bullet Train only' : mode === 'regular' ? 'Feeder to Bullet only' : 'Bullet + Feeder rail'}
               {stepFree && ' · Step-free'}
             </span>
           </summary>
@@ -390,9 +390,9 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
             <div className="field">
               <label htmlFor="res-mode">Train type</label>
               <select id="res-mode" value={mode} onChange={(event) => setMode(event.target.value)}>
-                <option value="bullet">Bullet only</option>
-                <option value="regular">Local only</option>
-                <option value="both">Both</option>
+                <option value="bullet">Bullet Train only</option>
+                <option value="regular">Feeder to Bullet only</option>
+                <option value="both">Bullet + Feeder rail</option>
               </select>
             </div>
             <div className="field">
@@ -558,7 +558,16 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                           </span>
                         </span>
                         <span className="journey-option-meta">
-                          <span>{fmtDuration(journey.duration)} <span aria-hidden="true">·</span> {journey.changes === 0 ? 'Direct' : <>Change at {cityName(firstLeg.to)} ({journey.interchange} min)</>}</span>
+                          <span>
+                            {fmtDuration(journey.duration)} <span aria-hidden="true">·</span>{' '}
+                            {journey.changes === 0
+                              ? legs.every((l) => l.railType === 'bullet')
+                                ? 'Direct Bullet'
+                                : 'Direct Feeder'
+                              : legs.some((l) => l.railType !== 'bullet')
+                              ? <>Feeder → Bullet at {cityName(firstLeg.to)} ({journey.interchange} min)</>
+                              : <>Connecting Bullet at {cityName(firstLeg.to)} ({journey.interchange} min)</>}
+                          </span>
                           <span>{lastMile === 'none' ? 'Station arrival only' : <>Home arrival <strong>{journey.lastMileOption?.homeArrival || lastLeg.arr}</strong></>}</span>
                           {journey.externalFareEstimate > 0 && (
                             <span>{t('results.doorTotal')} <strong>{fmtFare(journey.doorTotal)}</strong></span>
@@ -577,7 +586,23 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                         )}
                         {effort && (
                           <p className="journey-option-effort">
-                            {effort.changes} {effort.changes === 1 ? 'change' : 'changes'} <span aria-hidden="true">·</span> {effort.stairsCount} stairs <span aria-hidden="true">·</span> {effort.walkingMinutes} min walk
+                            {effort.changes === 0 ? 'Direct (0 changes)' : `${effort.changes} ${effort.changes === 1 ? 'change' : 'changes'}`}{' '}
+                            <span aria-hidden="true">·</span>{' '}
+                            {effort.stairsCount === 0 || (journey.changes === 0 && stepFree)
+                              ? 'Step-free lift'
+                              : effort.stairsCount === 1
+                              ? 'Lift / stairs access'
+                              : `${effort.stairsCount} stairs`}{' '}
+                            <span aria-hidden="true">·</span> {effort.walkingMinutes} min walk
+                            {legs.some((l) => l.railType === 'bullet') && (
+                              <>
+                                {' '}
+                                <span aria-hidden="true">·</span>{' '}
+                                {firstLeg.from === 'BSR' && scenario?.initialPlatform
+                                  ? `Platform ${scenario.initialPlatform} · Coaches ${(scenario.formation || ['C1', 'C2', 'C3', 'C4']).join('–')}`
+                                  : 'Coaches EC · CC'}
+                              </>
+                            )}
                           </p>
                         )}
                         <TrainTimetable legs={legs} interchange={journey.interchange} />
@@ -635,9 +660,26 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                 <header className="selected-journey-heading">
                   <div className="journey-label">Selected route</div>
                   <h2 id="selected-journey-title" tabIndex={-1}>
-                    {selectedJourney.changes === 0 ? 'Direct journey' : <>Change at {cityName(departure.to)}</>}
+                    {selectedJourney.changes === 0
+                      ? selectedLegs.every((l) => l.railType === 'bullet')
+                        ? 'Direct Bullet journey'
+                        : 'Direct Feeder journey'
+                      : selectedLegs.some((l) => l.railType !== 'bullet')
+                      ? <>Feeder → Bullet at {cityName(departure.to)}</>
+                      : <>Connecting Bullet at {cityName(departure.to)}</>}
                   </h2>
-                  <p>{selectedLegs.map((leg) => leg.serviceId).join(' + ')} <span aria-hidden="true">·</span> {fmtDuration(selectedJourney.duration)}</p>
+                  <p>
+                    {selectedLegs.map((leg) => leg.serviceId).join(' + ')} <span aria-hidden="true">·</span> {fmtDuration(selectedJourney.duration)}
+                    {selectedLegs.some((l) => l.railType === 'bullet') && (
+                      <>
+                        {' '}
+                        <span aria-hidden="true">·</span>{' '}
+                        {departure.from === 'BSR' && scenario?.initialPlatform
+                          ? `Platform ${scenario.initialPlatform} · Coaches ${(scenario.formation || ['C1', 'C2', 'C3', 'C4']).join('–')}`
+                          : 'Coaches EC · CC'}
+                      </>
+                    )}
+                  </p>
                 </header>
                 <RouteMap
                   legs={selectedLegs}
@@ -670,7 +712,7 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                         {index > 0 && selectedJourney.interchange != null && (
                           <p className="journey-timeline-transfer">{t('results.changeWait', { minutes: selectedJourney.interchange })}</p>
                         )}
-                        <strong>{leg.serviceId} <span aria-hidden="true">·</span> {leg.railType === 'bullet' ? 'Bullet' : 'Local'}</strong>
+                        <strong>{leg.serviceId} <span aria-hidden="true">·</span> {leg.railType === 'bullet' ? 'Bullet Train' : 'Feeder to Bullet'}</strong>
                         <p>{cityName(leg.from)} <time dateTime={leg.dep}>{leg.dep}</time> → {cityName(leg.to)} <time dateTime={leg.arr}>{leg.arr}</time> <span aria-hidden="true">·</span> {fmtFare(leg.fare)}</p>
                       </li>
                     ))}
