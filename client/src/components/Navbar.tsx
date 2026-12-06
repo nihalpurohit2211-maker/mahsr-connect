@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type RefObject } from 'react';
 import { useApp } from '../context/AppContext';
 import { LANG_LABELS, type Lang } from '../i18n/translations';
 import DemoControls from './DemoControls';
@@ -6,6 +6,7 @@ import A11yControls from './A11yControls';
 import ThemeToggle from './ThemeToggle';
 import UserAvatarMenu from './UserAvatarMenu';
 import NotificationsPanel from './NotificationsPanel';
+import Icon from './Icon';
 import { useNotifications } from '../hooks/useNotifications';
 
 export interface NavbarProps {
@@ -16,49 +17,38 @@ export interface NavbarProps {
   onVoiceToggle: () => void;
   onOpenSettings: () => void;
   activeTripId: string | null;
+  mobileOpen?: boolean;
+  onToggleMobileMenu?: () => void;
+  burgerRef?: RefObject<HTMLButtonElement>;
 }
-
-const NAV_ITEMS = [
-  { path: '/', label: 'Home', match: (path: string) => path === '/' },
-  {
-    path: '/search',
-    label: 'Find a train',
-    match: (path: string) => ['/search', '/results', '/seat', '/review'].includes(path),
-  },
-  {
-    path: '/plan',
-    label: 'Help me plan',
-    match: (path: string) => path === '/plan' || path === '/guide',
-  },
-];
 
 export default function Navbar({
   navigate,
-  pathname,
   tripHref,
   speaking,
   onVoiceToggle,
   onOpenSettings,
   activeTripId,
+  mobileOpen = false,
+  onToggleMobileMenu,
+  burgerRef,
 }: NavbarProps) {
   const { lang, setLang, t } = useApp();
   const { unreadCount } = useNotifications();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-
-  const tripActive =
-    pathname.startsWith('/trip') ||
-    pathname.startsWith('/station') ||
-    pathname.startsWith('/onboard') ||
-    pathname.startsWith('/arrival') ||
-    pathname.startsWith('/ticket');
-  const accountActive = ['/dashboard', '/history', '/settings', '/notifications', '/support'].includes(pathname);
 
   const go = (to: string) => {
-    setMobileOpen(false);
     setNotificationsOpen(false);
     navigate(to);
   };
+
+  const topLinks = [
+    { path: '/search', label: 'Plan Travel' },
+    { path: tripHref, label: 'My Trips' },
+    { path: '/station/BSR', label: 'Stations' },
+    { path: '/dashboard', label: 'Services' },
+    { path: '/support', label: 'Help' },
+  ];
 
   return (
     <header className="header navbar">
@@ -71,8 +61,7 @@ export default function Navbar({
         }}
         aria-label="MAHSR Connect home"
       >
-        <span className="brand-mark-glow" aria-hidden="true" />
-        <svg viewBox="0 0 38 22" width="38" height="22" aria-hidden="true">
+        <svg viewBox="0 0 38 22" width="34" height="20" aria-hidden="true">
           <path
             fill="var(--brand-mark)"
             d="M2 16C13 12 22 2 33 5c2.5.8 4 3 4.5 6.5-8-4.5-15-4-23 0L3 18Z"
@@ -86,48 +75,22 @@ export default function Navbar({
       </a>
 
       <nav className="nav navbar-links" aria-label="Primary navigation">
-        {NAV_ITEMS.map((item) => {
-          const active = item.match(pathname);
-          return (
-            <a
-              key={item.path}
-              href={item.path}
-              className={`nav-link${active ? ' active' : ''} ${
-                item.path === '/search' ? 'hide-on-phone' : ''
-              }`}
-              aria-current={active ? 'page' : undefined}
-              onClick={(event) => {
-                event.preventDefault();
-                go(item.path);
-              }}
-            >
-              {item.label}
-            </a>
-          );
-        })}
-        <a
-          href={tripHref}
-          className={`nav-link hide-on-phone${tripActive ? ' active' : ''}`}
-          aria-current={tripActive ? 'page' : undefined}
-          onClick={(event) => {
-            event.preventDefault();
-            go(tripHref);
-          }}
-        >
-          {t('nav.myTrip')}
-        </a>
-        <a
-          href="/dashboard"
-          className={`nav-link hide-on-phone${accountActive ? ' active' : ''}`}
-          aria-current={accountActive ? 'page' : undefined}
-          onClick={(event) => {
-            event.preventDefault();
-            go('/dashboard');
-          }}
-        >
-          My account
-        </a>
+        {topLinks.map((item) => (
+          <a
+            key={item.label}
+            href={item.path}
+            className="nav-link hide-on-phone"
+            onClick={(event) => {
+              event.preventDefault();
+              go(item.path);
+            }}
+          >
+            {item.label}
+          </a>
+        ))}
+      </nav>
 
+      <div className="header-right navbar-actions">
         <button
           type="button"
           className={`nav-link utility voice-nav-btn${speaking ? ' is-speaking' : ''}`}
@@ -136,23 +99,12 @@ export default function Navbar({
           aria-label={speaking ? 'Stop voice guide' : t('nav.voiceGuide')}
           title={speaking ? 'Stop voice guide' : 'Read the current page summary aloud'}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-            {speaking ? (
-              <line x1="23" y1="9" x2="17" y2="15" />
-            ) : (
-              <>
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-              </>
-            )}
-          </svg>
+          <Icon name={speaking ? 'audio-off' : 'audio'} size={18} />
           <span className="voice-nav-label">{speaking ? 'Stop voice' : t('nav.voiceGuide')}</span>
         </button>
-      </nav>
 
-      <div className="header-right navbar-actions">
         <DemoControls tripId={activeTripId || undefined} navigate={navigate} />
+
         <div className="navbar-notifications">
           <button
             type="button"
@@ -163,10 +115,7 @@ export default function Navbar({
             aria-controls="notifications-panel"
             onClick={() => setNotificationsOpen((value) => !value)}
           >
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8" />
-              <path d="M13.7 21a2 2 0 0 1-3.4 0" />
-            </svg>
+            <Icon name="bell" size={18} />
             {unreadCount > 0 && (
               <span className="unread-dot" aria-label={`${unreadCount} unread notifications`}>
                 {unreadCount > 9 ? '9+' : unreadCount}
@@ -203,64 +152,19 @@ export default function Navbar({
           ))}
         </select>
 
-        <button
-          type="button"
-          className={`navbar-burger${mobileOpen ? ' is-open' : ''}`}
-          aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
-          aria-expanded={mobileOpen}
-          onClick={() => setMobileOpen((value) => !value)}
-        >
-          <span />
-          <span />
-          <span />
-        </button>
+        {onToggleMobileMenu && (
+          <button
+            ref={burgerRef}
+            type="button"
+            className={`navbar-burger${mobileOpen ? ' is-open' : ''}`}
+            aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileOpen}
+            onClick={onToggleMobileMenu}
+          >
+            <Icon name={mobileOpen ? 'close' : 'menu'} size={20} />
+          </button>
+        )}
       </div>
-
-      {mobileOpen && (
-        <div className="navbar-mobile-menu animate-slide-down">
-          <div className="navbar-mobile-links">
-            {[
-              ...NAV_ITEMS,
-              { path: tripHref, label: t('nav.myTrip'), match: () => tripActive },
-              { path: '/dashboard', label: 'Dashboard', match: () => pathname === '/dashboard' },
-              { path: '/history', label: 'Journey history', match: () => pathname === '/history' },
-              { path: '/notifications', label: 'Notifications', match: () => pathname === '/notifications' },
-            ].map((item, index) => {
-              const active = item.match(pathname);
-              return (
-                <a
-                  key={`${item.path}-${index}`}
-                  href={item.path}
-                  className={active ? 'active' : undefined}
-                  aria-current={active ? 'page' : undefined}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    go(item.path);
-                  }}
-                >
-                  {item.label}
-                </a>
-              );
-            })}
-          </div>
-          <div className="navbar-mobile-tools">
-            <button type="button" className="btn-outline" onClick={() => { setMobileOpen(false); onVoiceToggle(); }}>
-              {speaking ? 'Stop voice guide' : 'Voice guide'}
-            </button>
-            <button
-              type="button"
-              className="btn-outline"
-              onClick={() => {
-                setMobileOpen(false);
-                onOpenSettings();
-              }}
-            >
-              Settings
-            </button>
-            <A11yControls />
-          </div>
-        </div>
-      )}
     </header>
   );
 }

@@ -100,7 +100,7 @@ textarea:focus-visible {
   min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--text-muted);
   font-size: 0.8125rem;
@@ -116,7 +116,7 @@ textarea:focus-visible {
   width: 24px;
   height: 24px;
   border: 1px solid var(--border-strong);
-  border-radius: 50%;
+  border-radius: var(--radius-sm);
   background: var(--bg);
   color: var(--text-muted);
   font-size: 0.75rem;
@@ -504,14 +504,14 @@ textarea:focus-visible {
   background: var(--brand-blue);
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1079px) {
   .header .hide-on-phone {
     display: none;
   }
 
   .mobile-bottom-nav {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     position: fixed;
     inset: auto 0 0;
     z-index: 300;
@@ -522,13 +522,18 @@ textarea:focus-visible {
   }
 
   .mobile-bottom-nav a {
-    display: grid;
-    place-items: center;
-    align-content: center;
-    padding: 3px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 6px;
     min-width: 0;
+    min-height: var(--touch);
+    border-radius: var(--radius-sm);
     color: var(--text-muted);
     font-size: 0.75rem;
+    font-weight: 600;
     line-height: 1.2;
     text-align: center;
     overflow-wrap: anywhere;
@@ -536,7 +541,8 @@ textarea:focus-visible {
 
   .mobile-bottom-nav a.active {
     background: var(--brand-blue-soft);
-    color: var(--brand-blue-dark);
+    color: var(--action-hover);
+    font-weight: 700;
   }
 
   main {
