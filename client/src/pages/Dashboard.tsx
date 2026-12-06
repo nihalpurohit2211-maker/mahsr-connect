@@ -6,6 +6,7 @@ import { ensureSampleJourney, isSampleUser } from '../utils/sampleJourney';
 import { computeJourneyStats, earnedBadges } from '../utils/engagement';
 import BadgeCollection from '../components/BadgeCollection';
 import EmptyState from '../components/EmptyState';
+import Icon from '../components/Icon';
 
 function greeting(): string {
   const hour = new Date().getHours();
@@ -80,25 +81,33 @@ export default function Dashboard({ navigate }: { navigate: (to: string) => void
 
       <section className="account-stats" aria-label="Journey statistics">
         <article className="stat-card">
-          <span className="stat-icon" aria-hidden="true">🎫</span>
+          <span className="stat-icon" aria-hidden="true">
+            <Icon name="ticket" size={18} />
+          </span>
           <strong>{stats.bookings}</strong>
           <span>Journeys booked</span>
           <small>{stats.completed} completed</small>
         </article>
         <article className="stat-card">
-          <span className="stat-icon" aria-hidden="true">🏅</span>
+          <span className="stat-icon" aria-hidden="true">
+            <Icon name="check" size={18} />
+          </span>
           <strong>{badges.length}</strong>
-          <span>Badges earned</span>
+          <span>Milestones</span>
           <small>of 5 available</small>
         </article>
         <article className="stat-card">
-          <span className="stat-icon" aria-hidden="true">₹</span>
+          <span className="stat-icon" aria-hidden="true">
+            INR
+          </span>
           <strong>{currency(stats.totalFare)}</strong>
           <span>Total rail spend</span>
-          <small>Sample fares</small>
+          <small>Demo fares</small>
         </article>
         <article className="stat-card">
-          <span className="stat-icon" aria-hidden="true">📍</span>
+          <span className="stat-icon" aria-hidden="true">
+            <Icon name="location" size={18} />
+          </span>
           <strong>{stats.uniqueStations}</strong>
           <span>Stations visited</span>
           <small>{stats.maxGroupSize} max group size</small>
@@ -163,13 +172,13 @@ export default function Dashboard({ navigate }: { navigate: (to: string) => void
               </div>
             ) : seeding ? (
               <EmptyState
-                icon="🚄"
+                icon=""
                 title="Preparing your sample journey"
                 message="Setting up the one prebooked demo trip for this sample account."
               />
             ) : (
               <EmptyState
-                icon="🚄"
+                icon=""
                 title="No journeys yet"
                 message="Search the corridor and book a sample journey. It will appear here with a live ticket and timeline."
                 actionLabel="Find your first train"
@@ -222,29 +231,27 @@ export default function Dashboard({ navigate }: { navigate: (to: string) => void
             </div>
             <div className="quick-actions">
               <button type="button" onClick={() => navigate('/search')}>
-                <span aria-hidden="true">🔎</span>
+                <Icon name="search" size={18} />
                 Search trains
               </button>
+              <button type="button" onClick={() => navigate('/services')}>
+                <Icon name="grid" size={18} />
+                Passenger services
+              </button>
               <button type="button" onClick={() => navigate('/plan')}>
-                <span aria-hidden="true">🗣️</span>
+                <Icon name="mic" size={18} />
                 Plan in words
               </button>
               <button type="button" onClick={() => navigate('/settings')}>
-                <span aria-hidden="true">⚙️</span>
+                <Icon name="settings" size={18} />
                 Preferences
               </button>
               <button type="button" onClick={() => navigate('/support')}>
-                <span aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="9" />
-                    <circle cx="12" cy="12" r="3.5" />
-                    <path d="m5.6 5.6 3.8 3.8M14.6 14.6l3.8 3.8M18.4 5.6l-3.8 3.8M9.4 14.6l-3.8 3.8" />
-                  </svg>
-                </span>
+                <Icon name="help" size={18} />
                 Raise an issue
               </button>
               <button type="button" onClick={() => navigate('/guide')}>
-                <span aria-hidden="true">♿</span>
+                <Icon name="accessibility" size={18} />
                 Accessibility guide
               </button>
             </div>
