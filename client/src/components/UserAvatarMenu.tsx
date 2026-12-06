@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { getHistory } from '../utils/history';
 import { themeModeLabel } from '../utils/theme';
+import Icon from './Icon';
 
 export interface UserAvatarMenuProps {
   onNavigate: (to: string) => void;
@@ -9,7 +10,7 @@ export interface UserAvatarMenuProps {
 }
 
 export default function UserAvatarMenu({ onNavigate, onOpenSettings }: UserAvatarMenuProps) {
-  const { user, signOut, themeMode, resolvedTheme } = useApp();
+  const { user, signOut, themeMode, resolvedTheme, t } = useApp();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const bookings = getHistory(user).length;
@@ -52,13 +53,10 @@ export default function UserAvatarMenu({ onNavigate, onOpenSettings }: UserAvata
           </span>
         ) : (
           <span className="avatar-guest" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="8" r="3.6" />
-              <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
-            </svg>
+            <Icon name="user" size={18} />
           </span>
         )}
-        <span className="avatar-name">{user ? user.name.split(' ')[0] : 'Sign in'}</span>
+        <span className="avatar-name">{user ? user.name.split(' ')[0] : t('shell.signIn')}</span>
         <svg className="avatar-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="m6 9 6 6 6-6" />
         </svg>
@@ -80,11 +78,11 @@ export default function UserAvatarMenu({ onNavigate, onOpenSettings }: UserAvata
             ) : (
               <>
                 <span className="avatar-large is-guest" aria-hidden="true">
-                  ✦
+                  <Icon name="user" size={20} />
                 </span>
                 <span>
-                  <strong>Guest traveller</strong>
-                  <small>Search, book and travel without signing in.</small>
+                  <strong>{t('shell.guestTraveller')}</strong>
+                  <small>{t('shell.guestSubtitle')}</small>
                 </span>
               </>
             )}
@@ -93,31 +91,26 @@ export default function UserAvatarMenu({ onNavigate, onOpenSettings }: UserAvata
           <div className="avatar-stats">
             <span>
               <strong>{bookings}</strong>
-              <small>journeys</small>
+              <small>{t('shell.journeysCount')}</small>
             </span>
             <span>
               <strong>{themeModeLabel(themeMode)}</strong>
-              <small>{resolvedTheme} theme</small>
+              <small>{resolvedTheme} {t('shell.theme').toLowerCase()}</small>
             </span>
           </div>
 
           <div className="avatar-menu-list">
             <button type="button" role="menuitem" onClick={() => go('/dashboard')}>
-              <span aria-hidden="true">📊</span> Dashboard
+              <Icon name="grid" size={16} /> {t('nav.dashboard')}
             </button>
             <button type="button" role="menuitem" onClick={() => go('/history')}>
-              <span aria-hidden="true">🧳</span> Journey history
+              <Icon name="ticket" size={16} /> {t('nav.history')}
             </button>
             <button type="button" role="menuitem" onClick={() => go('/notifications')}>
-              <span aria-hidden="true">🔔</span> Notifications
+              <Icon name="bell" size={16} /> {t('shell.notifications')}
             </button>
             <button type="button" role="menuitem" onClick={() => go('/support')}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" />
-                <circle cx="12" cy="12" r="3.5" />
-                <path d="m5.6 5.6 3.8 3.8M14.6 14.6l3.8 3.8M18.4 5.6l-3.8 3.8M9.4 14.6l-3.8 3.8" />
-              </svg>
-              Raise an issue
+              <Icon name="help" size={16} /> {t('nav.support')}
             </button>
             <button
               type="button"
@@ -127,7 +120,7 @@ export default function UserAvatarMenu({ onNavigate, onOpenSettings }: UserAvata
                 onOpenSettings();
               }}
             >
-              <span aria-hidden="true">⚙️</span> Settings
+              <Icon name="settings" size={16} /> {t('nav.settings')}
             </button>
           </div>
 
@@ -142,11 +135,11 @@ export default function UserAvatarMenu({ onNavigate, onOpenSettings }: UserAvata
                   setOpen(false);
                 }}
               >
-                Sign out
+                {t('shell.signOut')}
               </button>
             ) : (
               <button type="button" role="menuitem" className="avatar-signin" onClick={() => go('/login')}>
-                Sign in with Google Demo
+                {t('shell.signIn')}
               </button>
             )}
           </div>

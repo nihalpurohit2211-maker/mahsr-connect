@@ -5,6 +5,7 @@ import {
   lockedBadges,
 } from '../utils/engagement';
 import type { JourneyHistoryEntry } from '../utils/history';
+import Icon from './Icon';
 
 export default function BadgeCollection({
   entries,
@@ -36,7 +37,7 @@ export default function BadgeCollection({
           return (
             <li key={badge.id} className={`badge-card${isEarned ? ' is-earned' : ' is-locked'}`}>
               <span className="badge-icon" aria-hidden="true">
-                {isEarned ? badge.icon : '🔒'}
+                <Icon name={isEarned ? badge.icon : 'shield'} size={20} />
               </span>
               <span className="badge-copy">
                 <strong>{badge.name}</strong>
