@@ -3,7 +3,12 @@ import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 import { useDictation } from '../hooks/useDictation';
 import Icon from '../components/Icon';
-import { VoiceController, selectTtsVoice, type VoiceSelectionResult } from '../voice/controller';
+import {
+  VoiceController,
+  selectTtsVoice,
+  type VoiceEngineInfo,
+  type VoiceSelectionResult,
+} from '../voice/controller';
 import { STATION_NAMES } from '../voice/nlu';
 import { createInitialVoiceState, voiceReducer } from '../voice/reducer';
 import type {
@@ -209,6 +214,11 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
   const [voiceSessionActive, setVoiceSessionActive] = useState(false);
   const [screenReaderMode, setScreenReaderMode] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
+  const [voiceEngine, setVoiceEngine] = useState<VoiceEngineInfo>({
+    sarvamConfigured: false,
+    provider: 'browser-fallback',
+    checked: false,
+  });
   const [voiceInfo, setVoiceInfo] = useState<VoiceSelectionResult>(() => {
     const voices =
       typeof window !== 'undefined' && 'speechSynthesis' in window
@@ -261,8 +271,14 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
   const recognitionSupported = useMemo(() => {
     if (typeof window === 'undefined') return false;
     const w = window as unknown as Record<string, unknown>;
-    return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
-  }, []);
+    const hasWebSpeech = Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+    const hasMediaRecorder =
+      voiceEngine.sarvamConfigured &&
+      typeof MediaRecorder !== 'undefined' &&
+      typeof navigator !== 'undefined' &&
+      Boolean(navigator.mediaDevices?.getUserMedia);
+    return hasWebSpeech || hasMediaRecorder;
+  }, [voiceEngine.sarvamConfigured]);
 
   const appendTranscript = useCallback((role: TranscriptEntry['role'], text: string) => {
     const cleaned = text.trim();
@@ -306,6 +322,9 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
         onVoiceInfo: (info) => {
           setVoiceInfo(info);
         },
+        onEngineChange: (info) => {
+          setVoiceEngine(info);
+        },
       },
       {
         lang: initialVoiceLang,
@@ -314,6 +333,7 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
       }
     );
     controllerRef.current = ctrl;
+    setVoiceEngine(ctrl.getEngineInfo());
 
     const refreshVoices = () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -827,10 +847,20 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
 
   useEffect(() => {
     const onSpacebar = () => {
-      if (!voiceSessionActiveRef.current || voiceState.paused || voiceState.stopped) {
-        handleStartVoice();
-      } else if (controllerState !== 'listening') {
-        void controllerRef.current?.resume();
+      if (
+        !voiceSessionActiveRef.current ||
+        voiceState.paused ||
+        voiceState.stopped ||
+        controllerState === 'idle' ||
+        controllerState === 'paused' ||
+        controllerState === 'stopped' ||
+        controllerState === 'recoverable_error'
+      ) {
+        if (voiceState.paused) {
+          handleResumeVoice();
+        } else {
+          handleStartVoice();
+        }
       } else {
         handlePauseVoice();
       }
@@ -851,6 +881,9 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
     } else if (voiceState.paused || voiceState.stopped) {
       dispatch({ type: 'UTTERANCE', text: 'resume', demoToday });
     }
+    if (screenReaderRef.current) {
+      void controllerRef.current?.startListening();
+    }
     setSpeakNonce((n) => n + 1);
   };
 
@@ -861,9 +894,15 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
   };
 
   const handleResumeVoice = () => {
+    if (dictation.status === 'listening') dictation.abort();
+    setControllerError('');
     setVoiceSessionActive(true);
     dispatch({ type: 'UTTERANCE', text: 'resume', demoToday });
-    void controllerRef.current?.resume();
+    if (screenReaderRef.current) {
+      void controllerRef.current?.resume();
+    } else {
+      setSpeakNonce((n) => n + 1);
+    }
   };
 
   const handleStopVoice = () => {
@@ -964,9 +1003,18 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
                 Stage: {STAGE_STEPS[currentStageIdx]?.label || voiceState.stage}
               </span>
               <span className="guided-voice-cap">
-                {recognitionSupported ? 'Browser mic ready' : 'Mic unavailable (type below)'} · TTS:{' '}
+                <strong>
+                  {voiceEngine.sarvamConfigured
+                    ? 'Sarvam AI (Bulbul + Saarika)'
+                    : 'Browser Web Speech (add SARVAM_API_KEY for Sarvam AI)'}
+                </strong>{' '}
+                · {recognitionSupported ? 'Mic ready' : 'Mic unavailable (type below)'} · TTS:{' '}
                 {voiceInfo.targetLang}{' '}
-                {voiceInfo.availableForLang ? '(voice available)' : '(fallback voice)'}
+                {voiceEngine.sarvamConfigured
+                  ? '(Sarvam WAV)'
+                  : voiceInfo.availableForLang
+                    ? '(voice available)'
+                    : '(fallback voice)'}
               </span>
             </div>
 
@@ -990,14 +1038,23 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
             ) : null}
 
             <div className="guided-controls-bar">
-              {!voiceSessionActive || voiceState.paused || voiceState.stopped ? (
+              {!voiceSessionActive ||
+              voiceState.paused ||
+              voiceState.stopped ||
+              controllerState === 'recoverable_error' ? (
                 <button
                   type="button"
                   className="btn btn-primary"
                   onClick={voiceState.paused ? handleResumeVoice : handleStartVoice}
                 >
                   <Icon name="mic" size={18} />
-                  <span>{voiceState.paused ? 'Resume voice' : 'Start voice booking'}</span>
+                  <span>
+                    {controllerState === 'recoverable_error'
+                      ? 'Retry mic'
+                      : voiceState.paused
+                        ? 'Resume voice'
+                        : 'Start voice booking'}
+                  </span>
                 </button>
               ) : (
                 <button type="button" className="btn btn-outline" onClick={handlePauseVoice}>
