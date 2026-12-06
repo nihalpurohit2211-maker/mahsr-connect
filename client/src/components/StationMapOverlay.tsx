@@ -26,6 +26,25 @@ interface RawNode {
   zone?: string;
 }
 
+const STATION_ART_MAPS: Record<string, { src: string; alt: string }> = {
+  BSR: {
+    src: '/art/stations/bsr-map.jpg',
+    alt: 'Boisar High-Speed Rail Station architectural top-down wayfinding map',
+  },
+  SRT: {
+    src: '/art/stations/srt-map.jpg',
+    alt: 'Surat High-Speed Rail Station architectural top-down wayfinding map',
+  },
+  M: {
+    src: '/art/stations/m-bkc-map.jpg',
+    alt: 'Mumbai BKC High-Speed Rail Terminal architectural top-down wayfinding map',
+  },
+  ADI: {
+    src: '/art/stations/adi-map.jpg',
+    alt: 'Ahmedabad High-Speed Rail Arrival Terminal architectural top-down wayfinding map',
+  },
+};
+
 const STATION_GEO_FALLBACK: Record<string, { lat: number; lng: number }> = {
   BSR: { lat: 19.8015, lng: 72.7512 },
   SRT: { lat: 21.1702, lng: 72.8311 },
@@ -42,7 +61,8 @@ function escHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export default function StationMapOverlay({
+function IllustratedStationMap({
+  art,
   stationData,
   routeData,
   userLandmarkNodeId,
@@ -51,8 +71,267 @@ export default function StationMapOverlay({
   bookedSeat,
   liftClosed = false,
   onSelectNode,
-}: StationMapOverlayProps) {
+}: StationMapOverlayProps & { art: { src: string; alt: string } }) {
   const station = stationData?.station;
+  const rawNodes = (station?.nodes || []) as RawNode[];
+  const platforms = station?.platforms || [];
+
+  const projectSvg = useMemo(() => {
+    if (rawNodes.length === 0) {
+      return (_x: number, _y: number) => ({ x: 500, y: 280 });
+    }
+    const xs = rawNodes.map((n) => n.x);
+    const ys = rawNodes.map((n) => n.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const spanX = Math.max(120, maxX - minX);
+    const spanY = Math.max(100, maxY - minY);
+    return (x: number, y: number) => ({
+      x: 110 + ((x - minX) / spanX) * 780,
+      y: 78 + ((y - minY) / spanY) * 404,
+    });
+  }, [rawNodes]);
+
+  const routeSet = useMemo(() => new Set(routeData?.nodes || []), [routeData]);
+  const startId = userLandmarkNodeId || routeData?.startNode;
+  const endId = targetNodeId || routeData?.targetNode;
+
+  const routePoints = useMemo(() => {
+    if (!routeData?.reachable || !Array.isArray(routeData.coordinates) || routeData.coordinates.length < 2) {
+      return '';
+    }
+    return routeData.coordinates
+      .map((pt) => {
+        const p = projectSvg(pt.x, pt.y);
+        return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+      })
+      .join(' ');
+  }, [routeData, projectSvg]);
+
+  return (
+    <div
+      className="station-map-overlay-canvas"
+      style={{
+        position: 'relative',
+        borderRadius: 10,
+        overflow: 'hidden',
+        border: '1px solid #D8E0E8',
+        background: '#F5F7FA',
+      }}
+    >
+      <div
+        style={{
+          position: 'relative',
+          width: '100%',
+          aspectRatio: '16 / 9',
+          minHeight: 280,
+          overflow: 'hidden',
+        }}
+      >
+        <img
+          src={art.src}
+          alt={art.alt}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            display: 'block',
+            userSelect: 'none',
+          }}
+        />
+        <svg
+          viewBox="0 0 1000 560"
+          preserveAspectRatio="none"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            display: 'block',
+          }}
+          role="img"
+          aria-label={`${station?.name || 'Station'} interactive path overlay`}
+        >
+          {/* Platform highlight chips */}
+          {platforms.map((plat) => {
+            const pNodes = rawNodes.filter((n) => n.type === 'platform' && n.platform === plat.id);
+            if (pNodes.length === 0) return null;
+            const pts = pNodes.map((n) => projectSvg(n.x, n.y));
+            const avgX = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+            const avgY = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+            const active = pNodes.some((n) => n.id === endId || routeSet.has(n.id));
+            return (
+              <g key={plat.id}>
+                <rect
+                  x={avgX - 56}
+                  y={avgY - 38}
+                  width={112}
+                  height={22}
+                  rx={5}
+                  fill={active ? '#0756C9' : '#FFFFFF'}
+                  stroke={active ? '#FFFFFF' : '#10243B'}
+                  strokeWidth={1.5}
+                />
+                <text
+                  x={avgX}
+                  y={avgY - 23}
+                  textAnchor="middle"
+                  fontSize="11.5"
+                  fontWeight="800"
+                  fill={active ? '#FFFFFF' : '#10243B'}
+                >
+                  {plat.label}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Dashed route path overlay */}
+          {routePoints && (
+            <>
+              <polyline
+                points={routePoints}
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth={10}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={0.92}
+              />
+              <polyline
+                points={routePoints}
+                fill="none"
+                stroke="#0756C9"
+                strokeWidth={5.5}
+                strokeDasharray="12 8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </>
+          )}
+
+          {/* Interactive nodes & callouts */}
+          {rawNodes.map((node) => {
+            const pos = projectSvg(node.x, node.y);
+            const isStart = node.id === startId;
+            const isTarget = node.id === endId;
+            const isOnRoute = routeSet.has(node.id);
+            const isLiftClosed = liftClosed && node.type === 'lift';
+
+            if (!isStart && !isTarget && !isOnRoute && !isLiftClosed && node.type !== 'lift' && node.type !== 'help' && node.type !== 'security') {
+              return null;
+            }
+
+            const dotFill = isStart
+              ? '#16764B'
+              : isTarget
+              ? '#A85D12'
+              : isLiftClosed
+              ? '#B42318'
+              : isOnRoute
+              ? '#0756C9'
+              : '#10243B';
+
+            const clampedX = Math.max(92, Math.min(908, pos.x));
+
+            return (
+              <g
+                key={node.id}
+                style={{ cursor: onSelectNode ? 'pointer' : 'default' }}
+                onClick={onSelectNode ? () => onSelectNode(node.id) : undefined}
+              >
+                <circle
+                  cx={pos.x}
+                  cy={pos.y}
+                  r={isStart || isTarget ? 10 : 7}
+                  fill={dotFill}
+                  stroke="#FFFFFF"
+                  strokeWidth={3}
+                />
+                {isStart && (
+                  <g>
+                    <rect x={clampedX - 78} y={Math.max(10, pos.y - 54)} width={156} height={36} rx={6} fill="#0756C9" stroke="#FFFFFF" strokeWidth={1.5} />
+                    <text x={clampedX} y={Math.max(25, pos.y - 39)} textAnchor="middle" fontSize="11.5" fontWeight="800" fill="#FFFFFF">
+                      You are here
+                    </text>
+                    <text x={clampedX} y={Math.max(39, pos.y - 25)} textAnchor="middle" fontSize="10" fontWeight="600" fill="#EBF2FC">
+                      {node.label.slice(0, 24)}
+                    </text>
+                  </g>
+                )}
+                {isTarget && (
+                  <g>
+                    <rect x={clampedX - 84} y={Math.min(510, pos.y + 16)} width={168} height={36} rx={6} fill="#10243B" stroke="#FFFFFF" strokeWidth={1.5} />
+                    <text x={clampedX} y={Math.min(525, pos.y + 31)} textAnchor="middle" fontSize="11" fontWeight="800" fill="#FFFFFF">
+                      {node.label.slice(0, 25)}
+                    </text>
+                    <text x={clampedX} y={Math.min(539, pos.y + 45)} textAnchor="middle" fontSize="10" fontWeight="600" fill="#DBEAFE">
+                      {bookedCoach && bookedSeat ? `${bookedCoach} · Seat ${bookedSeat}` : 'Target destination'}
+                    </text>
+                  </g>
+                )}
+                {!isStart && !isTarget && (isLiftClosed || node.type === 'lift' || node.type === 'help' || node.type === 'security') && (
+                  <g>
+                    <rect x={clampedX - 58} y={pos.y + 11} width={116} height={20} rx={4} fill="#FFFFFF" stroke={isLiftClosed ? '#B42318' : '#D8E0E8'} strokeWidth={1} />
+                    <text x={clampedX} y={pos.y + 24} textAnchor="middle" fontSize="10" fontWeight="700" fill={isLiftClosed ? '#B42318' : '#13233B'}>
+                      {isLiftClosed ? `${node.label.slice(0, 13)} (closed)` : node.label.slice(0, 18)}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 8,
+          padding: '8px 12px',
+          background: '#FFFFFF',
+          borderTop: '1px solid #D8E0E8',
+          fontSize: 12,
+          color: '#53657B',
+        }}
+      >
+        <span>
+          <strong style={{ color: '#10243B' }}>{station?.name}</strong> · Architectural station illustration with live path overlay (not to scale)
+        </span>
+        {routeData?.reachable && routeData.totalMinutes != null && (
+          <strong style={{ color: '#0756C9' }}>
+            {routeData.totalMinutes} min route · {routeData.totalMeters ?? '—'} m
+          </strong>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function StationMapOverlay(props: StationMapOverlayProps) {
+  const {
+    stationData,
+    routeData,
+    userLandmarkNodeId,
+    targetNodeId,
+    bookedCoach,
+    bookedSeat,
+    liftClosed = false,
+    onSelectNode,
+  } = props;
+  const station = stationData?.station;
+  const art = station?.id ? STATION_ART_MAPS[station.id] : undefined;
+
+  if (art) {
+    return <IllustratedStationMap {...props} art={art} />;
+  }
+
   const rawNodes = (station?.nodes || []) as RawNode[];
   const platforms = station?.platforms || [];
 
@@ -66,10 +345,9 @@ export default function StationMapOverlay({
     if (geo && typeof geo.lat === 'number' && typeof (geo.lng ?? geo.lon) === 'number') {
       return { lat: geo.lat, lng: geo.lng ?? geo.lon };
     }
-    return STATION_GEO_FALLBACK[station?.id || 'BSR'] || STATION_GEO_FALLBACK.BSR;
+    return STATION_GEO_FALLBACK[station?.id || 'MMCT'] || STATION_GEO_FALLBACK.MMCT;
   }, [station?.geo, station?.id]);
 
-  // Project indoor schematic (x, y) coordinates onto a ~320m x 220m footprint centered on the station
   const projectPoint = useMemo(() => {
     if (rawNodes.length === 0) {
       return (_x: number, _y: number): [number, number] => [center.lat, center.lng];
@@ -135,7 +413,6 @@ export default function StationMapOverlay({
 
     layer.clearLayers();
 
-    // 1. Station concourse/building footprint polygon
     const [swLat, swLng] = projectPoint(
       Math.min(...rawNodes.map((n) => n.x), 0) - 45,
       Math.max(...rawNodes.map((n) => n.y), 200) + 35
@@ -158,7 +435,6 @@ export default function StationMapOverlay({
       }
     ).addTo(layer);
 
-    // 2. Platform blocks on the map
     for (const plat of platforms) {
       const pNodes = rawNodes.filter((n) => n.type === 'platform' && n.platform === plat.id);
       if (pNodes.length === 0) continue;
@@ -183,7 +459,6 @@ export default function StationMapOverlay({
       platRect.bindTooltip(plat.label, { permanent: true, direction: 'top', className: 'st-map-plat-tip' });
     }
 
-    // 3. Active walking path overlay (dashed blue route + white halo)
     if (routeData?.reachable && Array.isArray(routeData.coordinates) && routeData.coordinates.length >= 2) {
       const latLngs = routeData.coordinates.map((pt) => projectPoint(pt.x, pt.y));
       L.polyline(latLngs, { color: '#FFFFFF', weight: 8, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }).addTo(layer);
@@ -197,7 +472,6 @@ export default function StationMapOverlay({
       }).addTo(layer);
     }
 
-    // 4. Key nodes & callouts
     const routeSet = new Set(routeData?.nodes || []);
     const startId = userLandmarkNodeId || routeData?.startNode;
     const endId = targetNodeId || routeData?.targetNode;
@@ -256,7 +530,7 @@ export default function StationMapOverlay({
   }, [station, rawNodes, platforms, routeData, userLandmarkNodeId, targetNodeId, bookedCoach, bookedSeat, liftClosed, center, projectPoint, onSelectNode]);
 
   return (
-    <div style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', border: '1px solid #D8E0E8' }}>
+    <div style={{ position: 'relative', borderRadius: 10, overflow: 'hidden', border: '1px solid #D8E0E8' }}>
       <div
         ref={mapEl}
         style={{ width: '100%', height: 340, background: '#E9EEF5' }}
@@ -271,7 +545,7 @@ export default function StationMapOverlay({
           zIndex: 500,
           background: '#FFFFFF',
           border: '1px solid #D8E0E8',
-          borderRadius: 4,
+          borderRadius: 6,
           padding: '4px 10px',
           fontSize: 11.5,
           fontWeight: 700,
@@ -291,7 +565,7 @@ export default function StationMapOverlay({
           zIndex: 500,
           minHeight: 32,
           padding: '4px 10px',
-          borderRadius: 4,
+          borderRadius: 6,
           border: '1px solid #D8E0E8',
           background: '#FFFFFF',
           color: '#13233B',

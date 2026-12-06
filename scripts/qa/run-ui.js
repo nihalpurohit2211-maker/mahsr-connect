@@ -229,7 +229,7 @@ async function runGoldenFlow(page, baseUrl, errors) {
   if (bookingIdMatch) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${baseUrl}/station/${bookingIdMatch[1]}`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-    await page.waitForSelector('.leaflet-container', { timeout: 10000 });
+    await page.waitForSelector('.station-map-overlay-canvas, .leaflet-container', { timeout: 10000 });
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(EVIDENCE_DIR, 'golden-station-desktop.png'), fullPage: true });
     const floorBtn = page.locator('button:has-text("Floor Schematic")').first();

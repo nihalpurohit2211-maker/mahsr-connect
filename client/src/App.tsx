@@ -24,6 +24,7 @@ import SharedTrip from './pages/SharedTrip';
 import AppShell from './components/AppShell';
 import Icon from './components/Icon';
 import { SettingsModal } from './components/SettingsModal';
+import NotificationToast from './components/NotificationToast';
 
 type Route = { path: string; component: React.ComponentType<any> };
 
@@ -302,6 +303,7 @@ export default function App() {
           <Component {...params} navigate={navigate} />
         </div>
       </AppShell>
+      <NotificationToast navigate={navigate} />
     </>
   );
 }

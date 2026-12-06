@@ -177,7 +177,7 @@ export default function Hero({ navigate }: HeroProps) {
 
       {/* Ixigo-style Unified Booking Card */}
       <div className="home-booking-card">
-        <div className="home-mode-tabs" role="tablist" aria-label="Booking modes and tools">
+        <div className="home-mode-tabs" role="group" aria-label="Booking modes and tools">
           <button
             type="button"
             role="tab"

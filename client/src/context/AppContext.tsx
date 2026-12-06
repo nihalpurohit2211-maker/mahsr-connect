@@ -128,6 +128,7 @@ export interface DemoUser {
   name: string;
   email: string;
   initials: string;
+  address?: string;
   provider: 'google-demo';
 }
 
@@ -234,7 +235,7 @@ export interface AppCtx {
   setLang: (l: Lang) => void;
   t: (key: string, vars?: Record<string, string | number>) => string;
   user: DemoUser | null;
-  signInDemoGoogle: (profile?: { name: string; email: string }) => DemoUser;
+  signInDemoGoogle: (profile?: { name: string; email: string; address?: string }) => DemoUser;
   signOut: () => void;
   a11y: A11yState;
   cycleFontScale: () => void;
@@ -261,16 +262,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [trip, setTrip] = useState<TripSnapshot | null>(null);
   const [tripEvents, setTripEvents] = useState<TripEvent[]>([]);
 
-  const signInDemoGoogle = useCallback((profile?: { name: string; email: string }): DemoUser => {
+  const signInDemoGoogle = useCallback((profile?: { name: string; email: string; address?: string }): DemoUser => {
     const name = (profile?.name || 'Aarav Mehta').trim();
     const email = (profile?.email || 'aarav.mehta@gmail.com').trim();
+    const address = profile?.address ? profile.address.trim() : undefined;
     const parts = name.split(/\s+/).filter(Boolean);
     const initials = ((parts[0]?.[0] || 'A') + (parts[1]?.[0] || '')).toUpperCase();
-    const next: DemoUser = { name, email, initials, provider: 'google-demo' };
+    const next: DemoUser = { name, email, initials, ...(address ? { address } : {}), provider: 'google-demo' };
     setUser(next);
     setActiveTripIdState(readActiveBookingId(next));
     try {
       localStorage.setItem(USER_KEY, JSON.stringify(next));
+      if (address) localStorage.setItem('mahsr_demo_address', address);
       sessionStorage.removeItem(USER_KEY);
       sessionStorage.setItem('mahsr_passenger_name', name);
     } catch {
