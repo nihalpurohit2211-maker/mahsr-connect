@@ -1,3 +1,4 @@
+import type { IconName } from '../components/Icon';
 import type { JourneyHistoryEntry } from './history';
 
 export interface JourneyStats {
@@ -12,7 +13,7 @@ export interface JourneyStats {
 export interface BadgeDefinition {
   id: string;
   name: string;
-  icon: string;
+  icon: IconName;
   description: string;
   condition: (stats: JourneyStats) => boolean;
 }
@@ -21,35 +22,35 @@ export const BADGES: BadgeDefinition[] = [
   {
     id: 'first_booking',
     name: 'First Journey',
-    icon: '🎫',
+    icon: 'ticket',
     description: 'Book your first MAHSR Connect journey.',
     condition: (stats) => stats.bookings >= 1,
   },
   {
     id: 'group_traveler',
     name: 'Group Traveler',
-    icon: '👥',
+    icon: 'user',
     description: 'Book three or more seats in a single trip.',
     condition: (stats) => stats.maxGroupSize >= 3,
   },
   {
     id: 'night_owl',
     name: 'Night Owl',
-    icon: '🌙',
+    icon: 'clock',
     description: 'Take three departures after 20:00.',
     condition: (stats) => stats.nightBookings >= 3,
   },
   {
     id: 'explorer',
     name: 'Explorer',
-    icon: '🗺️',
+    icon: 'route',
     description: 'Visit five different stations across the corridor.',
     condition: (stats) => stats.uniqueStations >= 5,
   },
   {
     id: 'corridor_finisher',
     name: 'Corridor Finisher',
-    icon: '🏁',
+    icon: 'train',
     description: 'Complete a journey from Mumbai to Ahmedabad.',
     condition: (stats) => stats.completed >= 1,
   },
@@ -118,9 +119,12 @@ export const onboardingSteps: OnboardingStep[] = [
   },
 ];
 
-export const emptyStateIllustration = {
-  search: '🔎',
-  history: '🧳',
-  notifications: '🔔',
-  dashboard: '🚄',
+export const emptyStateIllustration: Record<
+  'search' | 'history' | 'notifications' | 'dashboard',
+  IconName
+> = {
+  search: 'search',
+  history: 'ticket',
+  notifications: 'bell',
+  dashboard: 'train',
 };

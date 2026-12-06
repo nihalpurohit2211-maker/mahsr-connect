@@ -3,15 +3,17 @@ export type ResolvedTheme = 'light' | 'dark';
 
 export const THEME_STORAGE_KEY = 'mahsr_theme';
 
+export type ThemeIconName = 'sun' | 'moon' | 'monitor';
+
 export const THEME_OPTIONS: Array<{
   value: ThemeMode;
   label: string;
-  icon: string;
+  icon: ThemeIconName;
   description: string;
 }> = [
-  { value: 'light', label: 'Light', icon: '☀️', description: 'Bright palette for daytime travel' },
-  { value: 'dark', label: 'Dark', icon: '🌙', description: 'Low-glare palette for night travel' },
-  { value: 'system', label: 'System', icon: '🖥️', description: 'Follow your device appearance setting' },
+  { value: 'light', label: 'Light', icon: 'sun', description: 'Bright palette for daytime travel' },
+  { value: 'dark', label: 'Dark', icon: 'moon', description: 'Low-glare palette for night travel' },
+  { value: 'system', label: 'System', icon: 'monitor', description: 'Follow your device appearance setting' },
 ];
 
 export function themeModeLabel(mode: ThemeMode): string {
