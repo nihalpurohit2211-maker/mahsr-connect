@@ -31,6 +31,8 @@ const SQL = require('sql.js');
 const provider = require('./data/provider');
 const { normalizeAccessibilityProfile, computeConvenienceScore } = require('./server/convenience');
 const servicesDomain = require('./server/services-domain');
+const stationRegistry = require('./data/stations');
+const stationGraph = require('./server/stations/graphEngine');
 
 const { hhmmToMinutes, minutesToHhmm } = provider;
 
@@ -1061,6 +1063,68 @@ app.get('/api/health', (req, res) => {
 // scenario / reference data
 app.get('/api/scenario', (req, res) => res.json(provider.getScenario()));
 app.get('/api/stations', (req, res) => res.json(provider.getStations()));
+app.get('/api/station-explorer', (req, res) => {
+  const stations = Object.values(stationRegistry.StationRegistry).map((st) => ({
+    id: st.id,
+    name: st.name,
+    network: st.network,
+    provenance: st.provenance,
+    floors: st.floors,
+    platforms: st.platforms,
+    planningOnly: Boolean(st.planningOnly),
+  }));
+  res.json({ stations });
+});
+app.get('/api/station-explorer/:stationCode', (req, res) => {
+  const code = String(req.params.stationCode || '').trim().toUpperCase();
+  const station = stationRegistry.getStation(code);
+  if (station) {
+    return res.json({ available: true, station });
+  }
+  const corridorMatch = (provider.getStations() || []).find((s) => String(s.code).toUpperCase() === code);
+  if (corridorMatch) {
+    return res.json({
+      available: false,
+      station: {
+        id: corridorMatch.code,
+        name: corridorMatch.name,
+        network: 'HSR',
+        provenance: { source: 'corridor-fixture', status: 'unavailable', note: 'Detailed indoor schematic is not available for this station yet.' },
+        geo: { lat: corridorMatch.lat, lon: corridorMatch.lon, accuracy: 'approximate', source: 'corridor-fixture' },
+        floors: [],
+        nodes: [],
+        edges: [],
+        pois: [],
+        platforms: [],
+        entrances: [],
+      },
+    });
+  }
+  return res.status(404).json({ error: `Unknown station code: ${code}` });
+});
+app.post('/api/station-explorer/:stationCode/route', (req, res) => {
+  try {
+    const code = String(req.params.stationCode || '').trim().toUpperCase();
+    const station = stationRegistry.getStation(code);
+    if (!station) return res.status(404).json({ error: `Indoor graph unavailable for station: ${code}` });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const route = stationGraph.computeStationRoute({
+      stationId: code,
+      startNode: body.startNode,
+      targetNode: body.targetNode,
+      platform: body.platform,
+      zone: body.zone,
+      coach: body.coach,
+      stepFree: body.stepFree !== undefined ? Boolean(body.stepFree) : true,
+      liftClosed: Boolean(body.liftClosed),
+      closedEdges: Array.isArray(body.closedEdges) ? body.closedEdges : [],
+      closedNodes: Array.isArray(body.closedNodes) ? body.closedNodes : [],
+    });
+    return res.json(route);
+  } catch (err) {
+    return res.status(400).json({ error: err && err.message ? err.message : 'Invalid station route request' });
+  }
+});
 app.get('/api/calendar', (req, res) => {
   try {
     const start = provider.CALENDAR_START;
@@ -2974,11 +3038,11 @@ app.post('/api/offers/validate', (req, res) => {
       alreadyUsed = Boolean(used);
     }
 
-    if (body.fareInr != null) {
+    if (body.fareInr != null && !(body.apply === true && body.bookingId)) {
       const f = Number(body.fareInr);
       if (!Number.isFinite(f) || f < 0) return res.status(400).json({ error: 'fareInr must be non-negative' });
       fareInr = Math.round(f);
-    } else if (body.farePaise != null) {
+    } else if (body.farePaise != null && !(body.apply === true && body.bookingId)) {
       const p = Number(body.farePaise);
       if (!Number.isFinite(p) || p < 0) return res.status(400).json({ error: 'farePaise must be non-negative' });
       fareInr = Math.round(p / 100);

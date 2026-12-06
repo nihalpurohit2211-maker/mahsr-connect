@@ -203,6 +203,7 @@ export interface JourneyOption {
   };
   withinBudget?: boolean;
   budgetNote?: string;
+  convenience?: ConvenienceScore;
 }
 
 export interface SearchResponse {
@@ -456,4 +457,174 @@ export interface DemoState {
   liftClosed: boolean;
   connectionUnavailable: boolean;
   seenEventIds: string[];
+}
+
+export interface AccessibilityProfile {
+  stepFreeRequired?: boolean;
+  wheelchairSpaceRequired?: boolean;
+  boardingAssistanceRequested?: boolean;
+  visualGuidance?: boolean;
+  hearingVisualAlerts?: boolean;
+  limitedMobility?: boolean;
+  extraTransferMinutes?: number;
+  caregiver?: boolean;
+  seatPreference?: 'aisle' | 'window' | 'near_door' | 'any';
+  spokenGuidance?: boolean;
+}
+
+export interface ConvenienceScore {
+  score: number | null;
+  status: 'complete' | 'partial' | 'unknown' | 'ineligible';
+  factors: Record<string, number | null>;
+  reasons: string[];
+  unmetRequirements: string[];
+  unknownRequirements: string[];
+  formulaVersion: string;
+}
+
+export interface CalendarResponse {
+  start: string;
+  end: string;
+  defaultDate: string;
+  dates: Array<{
+    date: string;
+    isDefault: boolean;
+    isScenarioDate: boolean;
+    h1Seats: number;
+  }>;
+}
+
+export interface StationExplorerSummary {
+  id: string;
+  name: string;
+  network: 'HSR' | 'conventional';
+  provenance: { source: string; status: string; note?: string };
+  floors: Array<{ id: string; label: string; viewBox: string }>;
+  platforms: Array<{ id: string; label: string; zones: string[]; coachOrder: string[]; floor: string }>;
+  planningOnly?: boolean;
+}
+
+export interface StationExplorerResponse {
+  available: boolean;
+  station: StationExplorerSummary & {
+    geo?: { lat: number; lon: number; accuracy: string; source: string };
+    nodes: Array<{ id: string; floor: string; x: number; y: number; label: string; type: string; accessibilityStatus: string }>;
+    edges: Array<{ from: string; to: string; minutes: number; meters?: number; stepFree: boolean; kind: string; closed?: boolean }>;
+    pois: Array<{ id: string; nodeId: string; label: string; category: string; stepFree: boolean }>;
+    entrances: Array<{ id: string; nodeId: string; label: string; stepFree: boolean }>;
+    connections?: any[];
+  };
+}
+
+export interface StationRouteRequest {
+  startNode?: string;
+  targetNode?: string;
+  platform?: number | string;
+  zone?: string;
+  coach?: string;
+  stepFree?: boolean;
+  liftClosed?: boolean;
+  closedEdges?: string[];
+  closedNodes?: string[];
+}
+
+export interface StationRouteResponse {
+  ok: boolean;
+  reachable: boolean;
+  requiresAssistance: boolean;
+  invalidStart: boolean;
+  invalidTarget: boolean;
+  stationId: string;
+  stationName: string;
+  network: string;
+  provenance: { source: string; status: string; note?: string };
+  stepFree: boolean;
+  liftClosed: boolean;
+  startNode: string | null;
+  targetNode: string | null;
+  resolvedPlatform?: string | null;
+  resolvedZone?: string | null;
+  nodes: string[];
+  edges: Array<{ from: string; to: string; minutes: number; meters: number | null; stepFree: boolean; kind: string }>;
+  steps: Array<{ index: number; floor: string; instruction: string; nodeId: string; kind?: string }>;
+  floorsTraversed: string[];
+  floorTransitions: Array<{ fromFloor: string; toFloor: string; via: string; nodeId: string }>;
+  totalMinutes: number | null;
+  totalMeters: number | null;
+  coordinates: Array<{ id: string; floor: string; x: number; y: number; label: string }>;
+  instructions: string[];
+  helpOptions: Array<{ nodeId: string; label: string; reachable: boolean; totalMinutes: number | null; instructions: string[] }>;
+}
+
+export interface AlertPreferencesResponse {
+  tripId: string;
+  consent: boolean;
+  maskedPhone: string | null;
+  eventTypes: string[];
+  providerStatus: string;
+  smsLog: Array<{ id: string; eventType: string; message: string; status: string; createdAt: number }>;
+}
+
+export interface ShareTokenResponse {
+  tripId: string;
+  token: string;
+  shareUrl: string;
+  expiresAt: number;
+  revoked: boolean;
+}
+
+export interface AlternativesResponse {
+  tripId: string;
+  planningOnly: boolean;
+  candidates: Array<{
+    id: string;
+    label: string;
+    railType: string;
+    dep: string;
+    arr: string;
+    fareDeltaInr: number;
+    timeDeltaMinutes: number;
+    stepFree: boolean;
+    eligible: boolean;
+    reason?: string;
+    planningOnly: boolean;
+  }>;
+}
+
+export interface ServicesCatalogResponse {
+  meals: Array<{ id: string; name: string; category: string; priceInr: number; diet: string; allergens: string[]; available: boolean }>;
+  insurance: { id: string; name: string; priceInr: number; simulated: boolean; limits: string[]; exclusions: string[] };
+  luggage: { provenance: string; cabinMaxKg: number; notes: string[] };
+  localTransport: any[];
+}
+
+export interface TripServiceRecord {
+  id: string;
+  tripId: string;
+  type: 'meal' | 'insurance' | 'assistance' | 'lost_found' | 'local_transport';
+  status: string;
+  simulated: boolean;
+  amountInr: number;
+  details: any;
+  createdAt: number;
+}
+
+export interface OfferValidationResponse {
+  valid: boolean;
+  code: string;
+  discountInr: number;
+  finalFareInr?: number;
+  reason?: string;
+}
+
+export interface SupportCase {
+  id: string;
+  tripId?: string | null;
+  stationCode?: string | null;
+  category: string;
+  subject: string;
+  description: string;
+  status: string;
+  simulated: boolean;
+  createdAt: number;
 }

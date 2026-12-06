@@ -15,5 +15,6 @@ hold-test.json
 .opencode/evidence/tmp/
 
 evidence/baseline/
+evidence/ui/
 evidence/audit/*.png
 evidence/audit/*.jpg
