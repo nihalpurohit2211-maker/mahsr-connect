@@ -180,6 +180,15 @@ export default function App() {
         focusSearch();
         return;
       }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
+        event.preventDefault();
+        if (window.location.pathname === '/guide') {
+          window.dispatchEvent(new CustomEvent('mahsr:voice-spacebar'));
+        } else {
+          navigate('/guide?autostart=1');
+        }
+        return;
+      }
       if (event.code === 'Space' && !event.metaKey && !event.ctrlKey && !event.altKey) {
         const target = event.target as HTMLElement | null;
         const tag = target?.tagName?.toLowerCase() || '';

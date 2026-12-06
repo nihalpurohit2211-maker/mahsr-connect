@@ -9,7 +9,7 @@ import {
   type VoiceEngineInfo,
   type VoiceSelectionResult,
 } from '../voice/controller';
-import { STATION_NAMES } from '../voice/nlu';
+import { parseUtterance, STATION_NAMES } from '../voice/nlu';
 import { createInitialVoiceState, voiceReducer } from '../voice/reducer';
 import type {
   BookingStage,
@@ -243,6 +243,7 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
 
   const [bookingBusy, setBookingBusy] = useState(false);
   const [bookingError, setBookingError] = useState('');
+  const [expressAutoBookPending, setExpressAutoBookPending] = useState(false);
 
   const [textInput, setTextInput] = useState('');
   const [speakNonce, setSpeakNonce] = useState(0);
@@ -677,6 +678,44 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
     seatPlans.length > 0 &&
     seatPlans.every((p) => p.picks.length === (voiceState.slots.party || 1));
 
+  // Express "select all and book" pipeline: auto-pick best option & seats, then submit booking
+  useEffect(() => {
+    if (!expressAutoBookPending) return;
+    if (voiceState.stage === 'booked' || searchError || seatsError || bookingError) {
+      setExpressAutoBookPending(false);
+      return;
+    }
+    if (!voiceState.slots.selectedOptionId && voiceState.options.length > 0 && !searchBusy) {
+      dispatch({ type: 'EXPRESS_SELECT_ALL_AND_BOOK', demoToday, autoBook: false });
+      return;
+    }
+    if (
+      voiceState.slots.selectedOptionId &&
+      selectedJourney &&
+      seatsComplete &&
+      !seatsBusy &&
+      !voiceState.readyToBook &&
+      !bookingInFlightRef.current
+    ) {
+      setExpressAutoBookPending(false);
+      dispatch({ type: 'EXPRESS_SELECT_ALL_AND_BOOK', demoToday, autoBook: true });
+    }
+  }, [
+    expressAutoBookPending,
+    voiceState.stage,
+    voiceState.slots.selectedOptionId,
+    voiceState.options.length,
+    voiceState.readyToBook,
+    selectedJourney,
+    seatsComplete,
+    searchBusy,
+    seatsBusy,
+    searchError,
+    seatsError,
+    bookingError,
+    demoToday,
+  ]);
+
   // Execute api.hold + api.book ONLY after explicit unambiguous confirmation (readyToBook === true)
   useEffect(() => {
     if (!voiceState.readyToBook || bookingInFlightRef.current) return;
@@ -798,6 +837,15 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
     if (!cleaned) return;
     setTextInput('');
     appendTranscript('you', cleaned);
+    const preParsed = parseUtterance(cleaned, {
+      lang: voiceState.slots.lang,
+      stage: voiceState.stage,
+      pendingQuestion: voiceState.pendingQuestion,
+      demoToday,
+    });
+    if (preParsed.expressBook) {
+      setExpressAutoBookPending(true);
+    }
     dispatch({ type: 'UTTERANCE', text: cleaned, demoToday });
 
     const wordCount = cleaned.split(/\s+/).length;
@@ -885,6 +933,12 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
       void controllerRef.current?.startListening();
     }
     setSpeakNonce((n) => n + 1);
+  };
+
+  const handleExpressSelectAllAndBook = () => {
+    setBookingError('');
+    setExpressAutoBookPending(true);
+    dispatch({ type: 'EXPRESS_SELECT_ALL_AND_BOOK', demoToday, autoBook: true });
   };
 
   const handlePauseVoice = () => {
@@ -1090,6 +1144,17 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
 
               <button type="button" className="btn btn-ghost" onClick={handleReset}>
                 Start over
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleExpressSelectAllAndBook}
+                disabled={bookingBusy || voiceState.stage === 'booked'}
+                title="Auto-fill route, train, seats, and first/last mile, then book"
+              >
+                <Icon name="check" size={18} />
+                <span>Select all &amp; book</span>
               </button>
             </div>
 

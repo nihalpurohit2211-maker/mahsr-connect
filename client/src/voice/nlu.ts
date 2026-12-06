@@ -648,7 +648,26 @@ export function parseUtterance(raw: string, ctx: ParseContext = {}): NluResult {
     }
   }
 
-  // 13. Correction marker
+  // 13. Express select-all & book
+  const expressBook = hasAnyPhrase(normalized, [
+    'select all and book',
+    'select all',
+    'book all',
+    'quick book',
+    'express book',
+    'auto book',
+    'book everything',
+    'book it all',
+    'auto select',
+    'complete booking',
+    'finish booking',
+    'सब चुनो',
+    'सब बुक',
+    'सगळे निवडा',
+    'બધું પસંદ',
+  ]);
+
+  // 14. Correction marker
   const isCorrection = hasAnyPhrase(normalized, [
     'actually',
     'change',
@@ -659,7 +678,7 @@ export function parseUtterance(raw: string, ctx: ParseContext = {}): NluResult {
     'બદલો',
   ]);
 
-  // 14. Global intent
+  // 15. Global intent
   const globalIntent = detectGlobalIntent(normalized);
 
   const hasAnySignal =
@@ -669,6 +688,7 @@ export function parseUtterance(raw: string, ctx: ParseContext = {}): NluResult {
     confirmation !== 'none' ||
     Boolean(optionSelection) ||
     Boolean(seatAction) ||
+    Boolean(expressBook) ||
     Boolean(globalIntent);
 
   return {
@@ -681,6 +701,7 @@ export function parseUtterance(raw: string, ctx: ParseContext = {}): NluResult {
     confirmation,
     optionSelection,
     seatAction,
+    expressBook,
     isCorrection,
     globalIntent,
     unsupportedCommand: !hasAnySignal && normalized.length > 0,

@@ -443,6 +443,40 @@ async function runTests() {
     assert.strictEqual(gu.fallbackUsed, true);
   });
 
+  // 11. Express "select all and book" fills all missing slots & books
+  await test('Express select all and book fills missing slots and sets readyToBook', () => {
+    const parsed = parseUtterance('select all and book Surat to Ahmedabad', { lang: 'en', stage: 'route' });
+    assert.strictEqual(parsed.expressBook, true);
+    assert.strictEqual(parsed.slots.from, 'SRT');
+    assert.strictEqual(parsed.slots.to, 'ADI');
+
+    let state = createInitialVoiceState('en');
+    state = voiceReducer(state, {
+      type: 'UTTERANCE',
+      text: 'select all and book Surat to Ahmedabad',
+      demoToday: '2027-01-29',
+    });
+    assert.strictEqual(state.slots.from, 'SRT');
+    assert.strictEqual(state.slots.to, 'ADI');
+    assert.strictEqual(state.slots.date, '2027-01-29');
+    assert.strictEqual(state.slots.party, 1);
+    assert.strictEqual(state.slots.classId, 'CC');
+    assert.strictEqual(state.slots.firstMile, 'bus');
+    assert.strictEqual(state.slots.lastMile, 'bus');
+
+    state = voiceReducer(state, {
+      type: 'SET_OPTIONS',
+      options: [
+        { id: 'opt1', serviceIds: ['H1'], from: 'SRT', to: 'ADI', dep: '09:43', arr: '11:00', totalFare: 700, transfers: 0, bookable: true, stepFreeOk: true },
+      ],
+    });
+    state = voiceReducer(state, { type: 'EXPRESS_SELECT_ALL_AND_BOOK', demoToday: '2027-01-29', autoBook: true });
+    assert.strictEqual(state.slots.selectedOptionId, 'opt1');
+    assert.strictEqual(state.slots.selectedSeatsConfirmed, true);
+    assert.strictEqual(state.readyToBook, true);
+    assert.strictEqual(state.stage, 'review');
+  });
+
   console.log(`PASS voice-core.test.js (${passed} tests passed)`);
 }
 

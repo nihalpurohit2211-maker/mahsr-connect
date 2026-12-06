@@ -213,6 +213,105 @@ function resolveOptionSelection(
   return { error: 'Please specify an option number, service ID, cheapest, direct, or most convenient.' };
 }
 
+function applyExpressSelectAll(
+  state: VoiceBookingState,
+  demoToday: string,
+  autoBook: boolean,
+  baseSlots?: BookingSlots,
+  baseStatus?: Partial<Record<keyof BookingSlots, SlotStatus>>,
+  coreSearchChange?: boolean
+): VoiceBookingState {
+  const nextSlots = cloneSlots(baseSlots ?? state.slots);
+  const nextStatus: Partial<Record<keyof BookingSlots, SlotStatus>> = {
+    ...(baseStatus ?? state.slotStatus),
+  };
+
+  if (!nextSlots.from) {
+    nextSlots.from = nextSlots.to === 'BSR' ? 'ADI' : 'BSR';
+    nextStatus.from = 'confirmed';
+  }
+  if (!nextSlots.to) {
+    nextSlots.to = nextSlots.from === 'ADI' ? 'BSR' : 'ADI';
+    nextStatus.to = 'confirmed';
+  }
+  if (!nextSlots.date) {
+    nextSlots.date = demoToday;
+    nextStatus.date = 'confirmed';
+  }
+  if (!nextSlots.party) {
+    nextSlots.party = 1;
+    nextStatus.party = 'confirmed';
+  }
+  if (!nextSlots.classId) {
+    nextSlots.classId = 'CC';
+    nextStatus.classId = 'confirmed';
+  }
+  if (!nextSlots.mode) {
+    nextSlots.mode = 'bullet';
+    nextStatus.mode = 'confirmed';
+  }
+  if (!nextSlots.firstMile) {
+    nextSlots.firstMile = 'bus';
+    nextStatus.firstMile = 'confirmed';
+  }
+  if (!nextSlots.lastMile) {
+    nextSlots.lastMile = 'bus';
+    nextStatus.lastMile = 'confirmed';
+  }
+
+  let nextHoldId = state.holdId;
+  let nextHoldExpiresAt = state.holdExpiresAt;
+  if (coreSearchChange && (state.slots.selectedOptionId || state.holdId)) {
+    nextSlots.selectedOptionId = undefined;
+    nextSlots.selectedSeatsConfirmed = false;
+    nextHoldId = undefined;
+    nextHoldExpiresAt = undefined;
+  }
+
+  if (!nextSlots.selectedOptionId && state.options.length > 0 && !coreSearchChange) {
+    const preferred = state.options.find((opt) =>
+      nextSlots.accessibility.stepFree ? opt.bookable && opt.stepFreeOk !== false : opt.bookable
+    );
+    if (preferred) {
+      nextSlots.selectedOptionId = preferred.id;
+      nextSlots.selectedSeatsConfirmed = true;
+    }
+  } else if (nextSlots.selectedOptionId) {
+    nextSlots.selectedSeatsConfirmed = true;
+  }
+
+  const intermediate: VoiceBookingState = {
+    ...state,
+    slots: nextSlots,
+    slotStatus: nextStatus,
+    holdId: nextHoldId,
+    holdExpiresAt: nextHoldExpiresAt,
+    pendingConfirmation: null,
+    readyToBook: false,
+    draftRevision: state.draftRevision + 1,
+  };
+
+  if (autoBook && nextSlots.selectedOptionId && nextSlots.selectedSeatsConfirmed) {
+    return {
+      ...intermediate,
+      stage: 'review',
+      pendingQuestion: null,
+      readyToBook: true,
+      lastSpoken: 'All options selected. Submitting your simulated booking now.',
+    };
+  }
+
+  const stepInfo = computeNextStep(intermediate);
+  return {
+    ...intermediate,
+    ...stepInfo,
+    lastSpoken:
+      nextSlots.selectedOptionId
+        ? stepInfo.lastSpoken
+        : `Selected ${STATION_NAMES[nextSlots.from]} to ${STATION_NAMES[nextSlots.to]} on ${nextSlots.date} (${nextSlots.classId}, ${nextSlots.party} passenger). Finding best train and booking now.`,
+  };
+}
+
 export function voiceReducer(
   state: VoiceBookingState,
   action: VoiceAction
@@ -223,6 +322,13 @@ export function voiceReducer(
 
     case 'CLEAR_READY_TO_BOOK':
       return { ...state, readyToBook: false };
+
+    case 'EXPRESS_SELECT_ALL_AND_BOOK':
+      return applyExpressSelectAll(
+        state,
+        action.demoToday || '2027-01-29',
+        Boolean(action.autoBook)
+      );
 
     case 'SET_LANG':
       return {
@@ -414,7 +520,12 @@ export function voiceReducer(
       }
 
       // 5. Global intents (allowlisted)
-      if (nlu.globalIntent && Object.keys(nlu.slots).length === 0 && !nlu.optionSelection) {
+      if (
+        nlu.globalIntent &&
+        Object.keys(nlu.slots).length === 0 &&
+        !nlu.optionSelection &&
+        !nlu.expressBook
+      ) {
         const gi = nlu.globalIntent;
         if (gi.requiresConfirmation) {
           return {
@@ -599,6 +710,17 @@ export function voiceReducer(
             lastSpoken: 'Checking next available seat block. Say accept seats when ready.',
           };
         }
+      }
+
+      if (nlu.expressBook) {
+        return applyExpressSelectAll(
+          state,
+          action.demoToday || '2027-01-29',
+          true,
+          nextSlots,
+          nextStatus,
+          coreSearchChange
+        );
       }
 
       const historyStack = [
