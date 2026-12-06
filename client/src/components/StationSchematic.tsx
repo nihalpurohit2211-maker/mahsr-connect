@@ -40,6 +40,116 @@ interface ViewBoxRect {
   height: number;
 }
 
+interface ArchZone {
+  id: string;
+  label: string;
+  kind: 'forecourt' | 'concourse' | 'support';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function buildArchitecturalZones(nodes: RawNode[]): ArchZone[] {
+  const zones: ArchZone[] = [];
+
+  const clusterByDistance = (items: RawNode[], maxDist: number): RawNode[][] => {
+    const visited = new Set<string>();
+    const groups: RawNode[][] = [];
+    for (const item of items) {
+      if (visited.has(item.id)) continue;
+      const queue = [item];
+      const group: RawNode[] = [];
+      visited.add(item.id);
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        group.push(cur);
+        for (const other of items) {
+          if (visited.has(other.id)) continue;
+          const dist = Math.hypot(cur.x - other.x, cur.y - other.y);
+          if (dist <= maxDist) {
+            visited.add(other.id);
+            queue.push(other);
+          }
+        }
+      }
+      groups.push(group);
+    }
+    return groups;
+  };
+
+  const makeBox = (
+    id: string,
+    label: string,
+    kind: ArchZone['kind'],
+    group: RawNode[],
+    padX: number,
+    padTop: number,
+    padBottom: number
+  ): ArchZone => {
+    const minX = Math.min(...group.map((n) => n.x)) - padX;
+    const maxX = Math.max(...group.map((n) => n.x)) + padX;
+    const minY = Math.min(...group.map((n) => n.y)) - padTop;
+    const maxY = Math.max(...group.map((n) => n.y)) + padBottom;
+    return {
+      id,
+      label,
+      kind,
+      x: minX,
+      y: minY,
+      width: maxX - minX,
+      height: maxY - minY,
+    };
+  };
+
+  const forecourtNodes = nodes.filter((n) => n.type === 'entrance' || n.type === 'exit');
+  clusterByDistance(forecourtNodes, 140).forEach((group, idx) => {
+    const hasEntrance = group.some((n) => n.type === 'entrance');
+    zones.push(
+      makeBox(
+        `zone-forecourt-${idx}`,
+        hasEntrance ? 'FORECOURT' : 'CITY EXIT',
+        'forecourt',
+        group,
+        38,
+        30,
+        34
+      )
+    );
+  });
+
+  const concourseNodes = nodes.filter((n) => n.type === 'concourse');
+  clusterByDistance(concourseNodes, 150).forEach((group, idx) => {
+    const rawLabel = group[0]?.label.toLowerCase() || '';
+    const zoneLabel = rawLabel.includes('overbridge')
+      ? 'FOOT OVERBRIDGE'
+      : rawLabel.includes('cross')
+      ? 'CROSS-PASSAGE'
+      : rawLabel.includes('ticket')
+      ? 'TICKET HALL'
+      : 'CONCOURSE HALL';
+    zones.push(makeBox(`zone-concourse-${idx}`, zoneLabel, 'concourse', group, 46, 30, 34));
+  });
+
+  const supportNodes = nodes.filter((n) => n.type === 'security' || n.type === 'help');
+  clusterByDistance(supportNodes, 110).forEach((group, idx) => {
+    const hasSecurity = group.some((n) => n.type === 'security');
+    zones.push(
+      makeBox(
+        `zone-support-${idx}`,
+        hasSecurity ? 'SECURITY & HELP' : 'ASSISTANCE',
+        'support',
+        group,
+        36,
+        28,
+        34
+      )
+    );
+  });
+
+  return zones;
+}
+
 const TOKENS = {
   navy: '#10243B',
   action: '#0756C9',
@@ -164,6 +274,8 @@ export default function StationSchematic({
     () => rawNodes.filter((n) => n.floor === activeFloor),
     [rawNodes, activeFloor]
   );
+
+  const archZones = useMemo(() => buildArchitecturalZones(floorNodes), [floorNodes]);
 
   const routeNodeSet = useMemo(
     () => new Set(routeData?.reachable ? routeData.nodes || [] : []),
@@ -710,6 +822,28 @@ export default function StationSchematic({
           role="img"
           aria-label={`${station.name} ${currentFloorObj?.label || ''} indoor schematic`}
         >
+          <defs>
+            <pattern
+              id={`arch-grid-${station.id}-${activeFloor}`}
+              width={32}
+              height={32}
+              patternUnits="userSpaceOnUse"
+            >
+              <path
+                d="M 32 0 L 0 0 0 32"
+                fill="none"
+                stroke="#EEF2F6"
+                strokeWidth={0.85}
+              />
+              <path
+                d="M 16 0 L 16 32 M 0 16 L 32 16"
+                fill="none"
+                stroke="#F5F7FA"
+                strokeWidth={0.5}
+              />
+            </pattern>
+          </defs>
+
           <rect
             x={baseBox.minX - 200}
             y={baseBox.minY - 200}
@@ -718,31 +852,228 @@ export default function StationSchematic({
             fill={TOKENS.bg}
           />
 
-          {/* Data-driven platform bars */}
-          {platformBars.map((bar) => (
-            <g key={bar.id}>
-              <rect
-                x={bar.minX}
-                y={bar.y - 22}
-                width={bar.maxX - bar.minX}
-                height={44}
-                rx={6}
-                fill={bar.active ? '#EBF3FF' : '#E9EEF5'}
-                stroke={bar.active ? TOKENS.action : '#CBD5E1'}
-                strokeWidth={bar.active ? 2 : 1.5}
-              />
-              <text
-                x={(bar.minX + bar.maxX) / 2}
-                y={bar.y - 28}
-                textAnchor="middle"
-                fontSize="11.5"
-                fontWeight="700"
-                fill={TOKENS.ink}
-              >
-                {bar.label}
-              </text>
-            </g>
-          ))}
+          {/* Station hall architectural boundary & subtle floor grid */}
+          {(() => {
+            const hx = baseBox.minX + 10;
+            const hy = baseBox.minY + 8;
+            const hw = baseBox.width - 20;
+            const hh = baseBox.height - 16;
+            return (
+              <g aria-hidden="true">
+                <rect
+                  x={hx}
+                  y={hy}
+                  width={hw}
+                  height={hh}
+                  rx={8}
+                  fill={TOKENS.white}
+                  stroke={TOKENS.border}
+                  strokeWidth={1.5}
+                />
+                <rect
+                  x={hx + 1}
+                  y={hy + 1}
+                  width={hw - 2}
+                  height={hh - 2}
+                  rx={7}
+                  fill={`url(#arch-grid-${station.id}-${activeFloor})`}
+                />
+                <rect
+                  x={hx + 4}
+                  y={hy + 4}
+                  width={hw - 8}
+                  height={hh - 8}
+                  rx={5}
+                  fill="none"
+                  stroke="#E8EEF4"
+                  strokeWidth={1}
+                />
+                <text
+                  x={hx + 14}
+                  y={hy + 17}
+                  fontSize="9"
+                  fontWeight="700"
+                  letterSpacing="0.06em"
+                  fill={TOKENS.muted}
+                  opacity={0.75}
+                >
+                  {`${station.id} · ${(currentFloorObj?.label || activeFloor).toUpperCase()}`}
+                </text>
+              </g>
+            );
+          })()}
+
+          {/* Architectural zone backdrops (forecourt, concourse, security/help) */}
+          {archZones.map((zone) => {
+            const style =
+              zone.kind === 'forecourt'
+                ? { fill: '#F3F6FA', stroke: '#CBD5E1', dash: '4 3', fg: TOKENS.muted }
+                : zone.kind === 'support'
+                ? { fill: '#F4F8FF', stroke: '#C7D9F3', dash: undefined, fg: TOKENS.action }
+                : { fill: '#F7F9FC', stroke: TOKENS.border, dash: undefined, fg: TOKENS.muted };
+            return (
+              <g key={zone.id} aria-hidden="true">
+                <rect
+                  x={zone.x}
+                  y={zone.y}
+                  width={zone.width}
+                  height={zone.height}
+                  rx={6}
+                  fill={style.fill}
+                  stroke={style.stroke}
+                  strokeWidth={1}
+                  strokeDasharray={style.dash}
+                />
+                <text
+                  x={zone.x + 8}
+                  y={zone.y + 12}
+                  fontSize="8.5"
+                  fontWeight="700"
+                  letterSpacing="0.05em"
+                  fill={style.fg}
+                  opacity={0.85}
+                >
+                  {zone.label}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Data-driven platform bars, railway track beds, and docked bullet train */}
+          {platformBars.map((bar) => {
+            const floorCenterY = baseBox.minY + baseBox.height / 2;
+            const trackAbove = bar.y <= floorCenterY;
+            const trackH = 20;
+            const trackY = trackAbove ? bar.y - 22 - trackH - 2 : bar.y + 22 + 2;
+            const trackX = bar.minX - 18;
+            const trackW = bar.maxX - bar.minX + 36;
+            const sleeperCount = Math.max(4, Math.floor((trackW - 12) / 11));
+
+            const trainX = bar.minX - 6;
+            const trainW = Math.max(84, bar.maxX - bar.minX + 12);
+            const ty = trackY + 2;
+            const th = 16;
+            const cy = ty + th / 2;
+            const bodyRight = trainX + trainW - 22;
+            const noseTip = trainX + trainW;
+            const trainPath = `M ${trainX + 4},${ty} L ${bodyRight},${ty} C ${bodyRight + 10},${ty} ${noseTip - 2},${cy - 4} ${noseTip},${cy} C ${noseTip - 2},${cy + 4} ${bodyRight + 10},${ty + th} ${bodyRight},${ty + th} L ${trainX + 4},${ty + th} Q ${trainX},${ty + th} ${trainX},${ty + th - 4} L ${trainX},${ty + 4} Q ${trainX},${ty} ${trainX + 4},${ty} Z`;
+            const coachDividers = Math.max(1, Math.floor((bodyRight - trainX - 12) / 48));
+
+            return (
+              <g key={bar.id}>
+                {/* Ballast strip, sleepers, and parallel steel rails */}
+                <g aria-hidden="true">
+                  <rect
+                    x={trackX}
+                    y={trackY}
+                    width={trackW}
+                    height={trackH}
+                    rx={2}
+                    fill="#E6ECF2"
+                    stroke="#CBD5E1"
+                    strokeWidth={0.75}
+                  />
+                  {Array.from({ length: sleeperCount }).map((_, idx) => (
+                    <rect
+                      key={idx}
+                      x={trackX + 8 + idx * 11}
+                      y={trackY + 2}
+                      width={3.5}
+                      height={trackH - 4}
+                      rx={0.5}
+                      fill="#94A3B8"
+                      opacity={0.75}
+                    />
+                  ))}
+                  <line
+                    x1={trackX}
+                    y1={trackY + 5}
+                    x2={trackX + trackW}
+                    y2={trackY + 5}
+                    stroke="#475569"
+                    strokeWidth={1.75}
+                  />
+                  <line
+                    x1={trackX}
+                    y1={trackY + trackH - 5}
+                    x2={trackX + trackW}
+                    y2={trackY + trackH - 5}
+                    stroke="#475569"
+                    strokeWidth={1.75}
+                  />
+                </g>
+
+                {/* Aerodynamic bullet train coach silhouette docked at active/target platform */}
+                {bar.active && (
+                  <g aria-hidden="true">
+                    <path
+                      d={trainPath}
+                      fill={TOKENS.navy}
+                      stroke={TOKENS.action}
+                      strokeWidth={1}
+                    />
+                    <rect
+                      x={trainX + 5}
+                      y={cy - 1.5}
+                      width={Math.max(20, bodyRight - trainX - 2)}
+                      height={3}
+                      rx={1}
+                      fill={TOKENS.action}
+                    />
+                    <path
+                      d={`M ${bodyRight + 2},${cy - 3.5} Q ${bodyRight + 11},${cy - 2} ${noseTip - 7},${cy} Q ${bodyRight + 11},${cy + 2} ${bodyRight + 2},${cy + 3.5} Z`}
+                      fill="#EBF3FF"
+                    />
+                    {Array.from({ length: coachDividers }).map((_, idx) => {
+                      const dx = trainX + 42 + idx * 48;
+                      if (dx >= bodyRight - 6) return null;
+                      return (
+                        <line
+                          key={idx}
+                          x1={dx}
+                          y1={ty + 2}
+                          x2={dx}
+                          y2={ty + th - 2}
+                          stroke="#53657B"
+                          strokeWidth={1}
+                        />
+                      );
+                    })}
+                  </g>
+                )}
+
+                {/* Platform slab & tactile safety coping edge */}
+                <rect
+                  x={bar.minX}
+                  y={bar.y - 22}
+                  width={bar.maxX - bar.minX}
+                  height={44}
+                  rx={6}
+                  fill={bar.active ? '#EBF3FF' : '#E9EEF5'}
+                  stroke={bar.active ? TOKENS.action : '#CBD5E1'}
+                  strokeWidth={bar.active ? 2 : 1.5}
+                />
+                <rect
+                  x={bar.minX + 2}
+                  y={trackAbove ? bar.y - 22 : bar.y + 19}
+                  width={bar.maxX - bar.minX - 4}
+                  height={3}
+                  rx={1}
+                  fill={bar.active ? TOKENS.action : '#94A3B8'}
+                />
+                <text
+                  x={(bar.minX + bar.maxX) / 2}
+                  y={trackAbove ? trackY - 6 : bar.y - 28}
+                  textAnchor="middle"
+                  fontSize="11.5"
+                  fontWeight="700"
+                  fill={TOKENS.ink}
+                >
+                  {bar.label}
+                </text>
+              </g>
+            );
+          })}
 
           {/* Same-floor edges */}
           {rawEdges.map((edge, idx) => {
