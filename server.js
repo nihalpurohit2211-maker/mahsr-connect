@@ -29,6 +29,8 @@ const path = require('path');
 const crypto = require('crypto');
 const SQL = require('sql.js');
 const provider = require('./data/provider');
+const { normalizeAccessibilityProfile, computeConvenienceScore } = require('./server/convenience');
+const servicesDomain = require('./server/services-domain');
 
 const { hhmmToMinutes, minutesToHhmm } = provider;
 
@@ -212,6 +214,60 @@ function createTables() {
       processedEventIds TEXT DEFAULT '[]'
     );
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE IF NOT EXISTS trip_alert_prefs (
+      tripId TEXT PRIMARY KEY,
+      consent INTEGER DEFAULT 0,
+      phoneE164 TEXT,
+      maskedPhone TEXT,
+      eventTypes TEXT DEFAULT '[]',
+      updatedAt INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS simulated_sms_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tripId TEXT,
+      eventId TEXT,
+      eventType TEXT,
+      maskedPhone TEXT,
+      message TEXT,
+      status TEXT,
+      createdAt INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS trip_shares (
+      token TEXT PRIMARY KEY,
+      tripId TEXT,
+      createdAt INTEGER,
+      expiresAt INTEGER,
+      revokedAt INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS trip_services (
+      id TEXT PRIMARY KEY,
+      tripId TEXT,
+      serviceType TEXT,
+      status TEXT,
+      payload TEXT,
+      totalInr INTEGER DEFAULT 0,
+      totalPaise INTEGER DEFAULT 0,
+      idempotencyKey TEXT,
+      createdAt INTEGER,
+      updatedAt INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS support_cases (
+      id TEXT PRIMARY KEY,
+      bookingId TEXT,
+      stationCode TEXT,
+      category TEXT,
+      description TEXT,
+      channel TEXT,
+      status TEXT,
+      createdAt INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS offer_uses (
+      bookingId TEXT,
+      code TEXT,
+      discountInr INTEGER,
+      createdAt INTEGER,
+      PRIMARY KEY (bookingId, code)
+    );
   `);
 }
 
@@ -646,10 +702,16 @@ function searchJourneys({
   firstMile = 'bus',
   lastMile = 'bus',
   stepFree = false,
+  accessibilityProfile = null,
   sort = 'time',
 }) {
   if (from === to) return { journeys: [], excluded: [] };
   ensureDateSeeded(db, date);
+  const profile = normalizeAccessibilityProfile({
+    ...(accessibilityProfile || {}),
+    stepFreeRequired: Boolean(stepFree || (accessibilityProfile && accessibilityProfile.stepFreeRequired)),
+  });
+  const effectiveStepFree = profile.stepFreeRequired;
   const minInterchange = provider.getMinimumInterchangeMinutes();
   const normalizedMode = mode === 'both' ? 'all' : mode;
   const railOk = (rt) => normalizedMode === 'all' || rt === normalizedMode;
@@ -680,15 +742,16 @@ function searchJourneys({
         if (e2.serviceId === e.serviceId) continue;
         if (!railOk(e2.railType)) continue;
         const ic = e2.depMin - e.arrMin;
-        if (ic < minInterchange) {
+        const requiredIc = minInterchange + (profile.extraTransferMinutes || 0);
+        if (ic < requiredIc) {
           if (ic >= -120) {
             excluded.push({
               journeyId: `${e.serviceId}->${e2.serviceId}`,
               services: [e.serviceId, e2.serviceId],
-              reason: 'impossible_transfer',
+              reason: ic < minInterchange ? 'impossible_transfer' : 'insufficient_transfer_buffer',
               detail: ic < 0
                 ? `${e2.serviceId} departs ${e2.dep} before ${e.serviceId} arrives ${e.arr} at ${provider.getStation(e.to).name}.`
-                : `Only ${ic} min at ${provider.getStation(e.to).name} (minimum ${minInterchange} min required).`,
+                : `Only ${ic} min at ${provider.getStation(e.to).name} (minimum ${requiredIc} min required).`,
             });
           }
           continue;
@@ -767,8 +830,20 @@ function searchJourneys({
     const dur = journeyDurationMin(j.legs);
     const changes = j.legs.length - 1;
     const walking = changes * 6;
-    const stairsCount = stepFree ? 0 : changes + 1;
+    const stairsCount = effectiveStepFree ? 0 : changes + 1;
     const waitMinutes = j.interchange || 0;
+    const convenience = computeConvenienceScore(
+      {
+        changes,
+        walkingMinutes: walking,
+        waitMinutes,
+        stairsCount,
+        liftClosed: false,
+        wheelchairAccessible: true,
+        minInterchangeMinutes: minInterchange,
+      },
+      profile
+    );
 
     const firstMileOption = computeFirstMile({
       serviceId: firstLeg.serviceId,
@@ -808,6 +883,7 @@ function searchJourneys({
         walkingMinutes: walking,
         waitMinutes,
       },
+      convenience,
       explain: buildExplain(j),
     });
   }
@@ -907,6 +983,14 @@ function searchJourneys({
         a.effortBreakdown.waitMinutes - b.effortBreakdown.waitMinutes ||
         a.arrMin - b.arrMin
     );
+  } else if (sort === 'convenience') {
+    filtered.sort(
+      (a, b) =>
+        ((b.convenience && b.convenience.score != null) ? b.convenience.score : -1) -
+          ((a.convenience && a.convenience.score != null) ? a.convenience.score : -1) ||
+        a.arrMin - b.arrMin ||
+        String(a.journeyId).localeCompare(String(b.journeyId))
+    );
   } else {
     // 'fastest' or 'time'
     filtered.sort((a, b) => a.arrMin - b.arrMin || a.doorTotal - b.doorTotal);
@@ -958,6 +1042,15 @@ function buildExplain(j) {
 const app = express();
 app.use(cors());
 app.use(express.json());
+app.use((err, req, res, next) => {
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'invalid JSON body' });
+  }
+  if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+    return res.status(400).json({ error: 'invalid JSON body' });
+  }
+  return next(err);
+});
 
 // health
 app.get('/api/health', (req, res) => {
@@ -968,6 +1061,40 @@ app.get('/api/health', (req, res) => {
 // scenario / reference data
 app.get('/api/scenario', (req, res) => res.json(provider.getScenario()));
 app.get('/api/stations', (req, res) => res.json(provider.getStations()));
+app.get('/api/calendar', (req, res) => {
+  try {
+    const start = provider.CALENDAR_START;
+    const end = provider.CALENDAR_END;
+    const defaultDate = provider.getDefaultDate();
+    const scenarioDates = provider.getDates();
+    const scenarioSet = new Set(scenarioDates);
+    const dates = [];
+    const cur = new Date(`${start}T00:00:00Z`);
+    const endDt = new Date(`${end}T00:00:00Z`);
+    while (cur <= endDt) {
+      const iso = cur.toISOString().slice(0, 10);
+      const h1Seats = provider.getStartingThroughSeats(iso, 'H1');
+      dates.push({
+        date: iso,
+        isDefault: iso === defaultDate,
+        isScenarioDate: scenarioSet.has(iso),
+        h1Seats,
+        available: true,
+      });
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+    res.json({
+      start,
+      end,
+      defaultDate,
+      daysCount: dates.length,
+      scenarioDates,
+      dates,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'failed to build calendar' });
+  }
+});
 
 // search
 app.get('/api/search', (req, res) => {
@@ -985,26 +1112,74 @@ app.get('/api/search', (req, res) => {
       firstMile = 'bus',
       lastMile = 'bus',
       stepFree,
+      stepFreeRequired,
+      wheelchairSpaceRequired,
+      boardingAssistanceRequested,
+      visualGuidance,
+      hearingVisualAlerts,
+      limitedMobility,
+      extraTransferMinutes,
+      caregiver,
+      spokenGuidance,
+      seatPreference,
       sort = 'time',
     } = req.query;
     if (!from || !to) return res.status(400).json({ error: 'from and to required' });
     if (!provider.isValidDateInWindow(date)) {
       return res.status(400).json({ error: `invalid date; expected YYYY-MM-DD in ${provider.CALENDAR_START}..${provider.CALENDAR_END}` });
     }
+    const parsedParty = party != null && party !== '' ? Number(party) : 1;
+    if (!Number.isInteger(parsedParty) || parsedParty < 1 || parsedParty > 10) {
+      return res.status(400).json({ error: 'party must be an integer between 1 and 10' });
+    }
+    let parsedBudget = null;
+    if (budget != null && budget !== '') {
+      parsedBudget = Number(budget);
+      if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
+        return res.status(400).json({ error: 'budget must be a non-negative number' });
+      }
+    }
+    let parsedBudgetTarget = null;
+    if (budgetTarget != null && budgetTarget !== '') {
+      parsedBudgetTarget = Number(budgetTarget);
+      if (!Number.isFinite(parsedBudgetTarget) || parsedBudgetTarget < 0) {
+        return res.status(400).json({ error: 'budgetTarget must be a non-negative number' });
+      }
+    }
+    let parsedExtraTransfer = 0;
+    if (extraTransferMinutes != null && extraTransferMinutes !== '') {
+      parsedExtraTransfer = Number(extraTransferMinutes);
+      if (!Number.isFinite(parsedExtraTransfer) || parsedExtraTransfer < 0 || parsedExtraTransfer > 60) {
+        return res.status(400).json({ error: 'extraTransferMinutes must be between 0 and 60' });
+      }
+    }
+    const accessibilityProfile = normalizeAccessibilityProfile({
+      stepFreeRequired: stepFree === 'true' || stepFreeRequired === 'true',
+      wheelchairSpaceRequired: wheelchairSpaceRequired === 'true',
+      boardingAssistanceRequested: boardingAssistanceRequested === 'true',
+      visualGuidance: visualGuidance === 'true',
+      hearingVisualAlerts: hearingVisualAlerts === 'true',
+      limitedMobility: limitedMobility === 'true',
+      extraTransferMinutes: parsedExtraTransfer,
+      caregiver: caregiver === 'true',
+      spokenGuidance: spokenGuidance === 'true',
+      seatPreference,
+    });
     ensureDateSeeded(db, date);
     const { journeys, excluded } = searchJourneys({
       date,
       from,
       to,
       mode,
-      party: parseInt(party || '1', 10),
-      budget: budget != null && budget !== '' ? parseInt(budget, 10) : null,
-      budgetTarget: budgetTarget != null && budgetTarget !== '' ? parseInt(budgetTarget, 10) : null,
+      party: parsedParty,
+      budget: parsedBudget != null ? Math.round(parsedBudget) : null,
+      budgetTarget: parsedBudgetTarget != null ? Math.round(parsedBudgetTarget) : null,
       budgetMode: budgetMode || null,
       budgetScope,
       firstMile,
       lastMile,
-      stepFree: stepFree === 'true',
+      stepFree: accessibilityProfile.stepFreeRequired,
+      accessibilityProfile,
       sort,
     });
     res.json({
@@ -1780,6 +1955,31 @@ app.post('/api/demo/events', (req, res) => {
         eventMessage,
         now,
       ]);
+
+      // Simulated SMS log for consented phone alert preferences
+      const prefs = dbGet('SELECT * FROM trip_alert_prefs WHERE tripId=? AND consent=1', [tripId]);
+      if (prefs && prefs.maskedPhone) {
+        let subscribed = [];
+        try { subscribed = JSON.parse(prefs.eventTypes || '[]'); } catch (_) {}
+        if (subscribed.length === 0 || subscribed.includes(effectiveType)) {
+          const dupSms = eventId
+            ? dbGet('SELECT id FROM simulated_sms_log WHERE tripId=? AND eventId=?', [tripId, String(eventId)])
+            : null;
+          if (!dupSms) {
+            db.prepare(
+              'INSERT INTO simulated_sms_log (tripId, eventId, eventType, maskedPhone, message, status, createdAt) VALUES (?,?,?,?,?,?,?)'
+            ).run([
+              tripId,
+              eventId ? String(eventId) : null,
+              effectiveType,
+              prefs.maskedPhone,
+              `[MAHSR Demo] ${eventMessage}`,
+              'simulated_sent',
+              now,
+            ]);
+          }
+        }
+      }
     }
 
     saveDb();
@@ -1802,14 +2002,21 @@ app.post('/api/demo/events', (req, res) => {
 });
 
 // demo reset
+const alertPrefRateLimit = new Map();
+
 app.post('/api/demo/reset', (req, res) => {
   try {
-    const tables = ['services', 'service_stops', 'segment_fares', 'seat_occupancy', 'holds', 'bookings', 'booking_legs', 'trip_state', 'alerts', 'demo_state', 'meta'];
+    const tables = [
+      'services', 'service_stops', 'segment_fares', 'seat_occupancy', 'holds', 'bookings',
+      'booking_legs', 'trip_state', 'alerts', 'demo_state', 'meta',
+      'trip_alert_prefs', 'simulated_sms_log', 'trip_shares', 'trip_services', 'support_cases', 'offer_uses',
+    ];
     for (const t of tables) db.exec(`DELETE FROM ${t}`);
+    alertPrefRateLimit.clear();
     seedIfEmpty();
     res.json({ ok: true, date: DEMO_DATE, clock: provider.getInitialClock() });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'demo reset failed' });
   }
 });
 
@@ -2186,6 +2393,688 @@ function guideAnswer(input, trip, legs, _lastLandmark, demoState) {
 
   return { spoken, followups, followup, parsedFields };
 }
+
+// ---- T02 New Modules: Alerts Preferences, Share, Alternatives, Services, Offers, Support ----
+
+function checkAlertPrefRateLimit(tripId) {
+  const now = Date.now();
+  const windowMs = 60 * 1000;
+  const maxReqs = 10;
+  const prev = alertPrefRateLimit.get(tripId) || [];
+  const recent = prev.filter((ts) => now - ts < windowMs);
+  if (recent.length >= maxReqs) {
+    alertPrefRateLimit.set(tripId, recent);
+    return false;
+  }
+  recent.push(now);
+  alertPrefRateLimit.set(tripId, recent);
+  return true;
+}
+
+app.get('/api/trips/:id/alerts/preferences', (req, res) => {
+  try {
+    const { id } = req.params;
+    const booking = dbGet('SELECT id FROM bookings WHERE id=?', [id]);
+    if (!booking) return res.status(404).json({ error: 'booking not found' });
+
+    const prefs = dbGet('SELECT * FROM trip_alert_prefs WHERE tripId=?', [id]);
+    const smsLog = dbAll(
+      'SELECT id, tripId, eventId, eventType, maskedPhone, message, status, createdAt FROM simulated_sms_log WHERE tripId=? ORDER BY id DESC LIMIT 50',
+      [id]
+    );
+    let eventTypes = [];
+    if (prefs && prefs.eventTypes) {
+      try { eventTypes = JSON.parse(prefs.eventTypes); } catch (_) {}
+    }
+    res.json({
+      tripId: id,
+      consent: Boolean(prefs && prefs.consent === 1),
+      maskedPhone: (prefs && prefs.maskedPhone) || null,
+      eventTypes,
+      providerStatus: 'simulated_local_only',
+      disclaimer: 'Simulated SMS log only; no live SMS carrier integration.',
+      updatedAt: (prefs && prefs.updatedAt) || null,
+      smsLog,
+    });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to load alert preferences' });
+  }
+});
+
+app.post('/api/trips/:id/alerts/preferences', (req, res) => {
+  try {
+    const { id } = req.params;
+    const booking = dbGet('SELECT id FROM bookings WHERE id=?', [id]);
+    if (!booking) return res.status(404).json({ error: 'booking not found' });
+
+    if (!checkAlertPrefRateLimit(id)) {
+      return res.status(429).json({ error: 'rate limit exceeded; please try again shortly' });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const consent = Boolean(body.consent);
+    const rawPhone = body.phone != null ? String(body.phone).trim() : '';
+    const rawEventTypes = body.eventTypes;
+
+    let eventTypes = ['platform_change', 'delay_minutes', 'boarding_open'];
+    if (rawEventTypes !== undefined) {
+      if (!Array.isArray(rawEventTypes)) {
+        return res.status(400).json({ error: 'eventTypes must be an array' });
+      }
+      for (const et of rawEventTypes) {
+        if (typeof et !== 'string' || !servicesDomain.ALLOWED_ALERT_EVENTS.has(et)) {
+          return res.status(400).json({ error: `invalid event type: ${String(et)}` });
+        }
+      }
+      eventTypes = Array.from(new Set(rawEventTypes));
+    }
+
+    const now = Date.now();
+    // Opt-out or remove
+    if (!consent && !rawPhone) {
+      db.prepare(
+        'INSERT OR REPLACE INTO trip_alert_prefs (tripId, consent, phoneE164, maskedPhone, eventTypes, updatedAt) VALUES (?,?,?,?,?,?)'
+      ).run([id, 0, null, null, JSON.stringify(eventTypes), now]);
+      saveDb();
+      return res.json({
+        tripId: id,
+        consent: false,
+        maskedPhone: null,
+        eventTypes,
+        providerStatus: 'simulated_local_only',
+        disclaimer: 'Phone alerts opted out; stored number cleared.',
+        updatedAt: now,
+        smsLog: dbAll('SELECT id, tripId, eventId, eventType, maskedPhone, message, status, createdAt FROM simulated_sms_log WHERE tripId=? ORDER BY id DESC LIMIT 50', [id]),
+      });
+    }
+
+    if (!consent && rawPhone) {
+      return res.status(400).json({ error: 'explicit consent=true required to store phone number' });
+    }
+
+    let normalized = null;
+    let masked = null;
+    if (rawPhone) {
+      const check = servicesDomain.normalizeAndValidatePhone(rawPhone);
+      if (!check.valid) {
+        return res.status(400).json({ error: check.error });
+      }
+      normalized = check.normalized;
+      masked = check.masked;
+    } else {
+      const existing = dbGet('SELECT phoneE164, maskedPhone FROM trip_alert_prefs WHERE tripId=?', [id]);
+      if (!existing || !existing.phoneE164) {
+        return res.status(400).json({ error: 'phone number required when enabling consent' });
+      }
+      normalized = existing.phoneE164;
+      masked = existing.maskedPhone;
+    }
+
+    db.prepare(
+      'INSERT OR REPLACE INTO trip_alert_prefs (tripId, consent, phoneE164, maskedPhone, eventTypes, updatedAt) VALUES (?,?,?,?,?,?)'
+    ).run([id, 1, normalized, masked, JSON.stringify(eventTypes), now]);
+
+    db.prepare(
+      'INSERT INTO simulated_sms_log (tripId, eventId, eventType, maskedPhone, message, status, createdAt) VALUES (?,?,?,?,?,?,?)'
+    ).run([
+      id,
+      `optin_${now}`,
+      'opt_in_confirmation',
+      masked,
+      `[MAHSR Demo] Alerts enabled for trip ${id} (${eventTypes.join(', ')}).`,
+      'simulated_sent',
+      now,
+    ]);
+
+    saveDb();
+    const smsLog = dbAll(
+      'SELECT id, tripId, eventId, eventType, maskedPhone, message, status, createdAt FROM simulated_sms_log WHERE tripId=? ORDER BY id DESC LIMIT 50',
+      [id]
+    );
+    res.json({
+      tripId: id,
+      consent: true,
+      maskedPhone: masked,
+      eventTypes,
+      providerStatus: 'simulated_local_only',
+      disclaimer: 'Simulated SMS log only; no live SMS carrier integration.',
+      updatedAt: now,
+      smsLog,
+    });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to update alert preferences' });
+  }
+});
+
+// Family share: create / revoke / read-only view
+app.post('/api/trips/:id/share', (req, res) => {
+  try {
+    const { id } = req.params;
+    const booking = dbGet('SELECT id FROM bookings WHERE id=?', [id]);
+    if (!booking) return res.status(404).json({ error: 'booking not found' });
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const ttlHours = body.ttlHours != null ? Number(body.ttlHours) : 24;
+    if (!Number.isFinite(ttlHours) || ttlHours < 1 || ttlHours > 168) {
+      return res.status(400).json({ error: 'ttlHours must be between 1 and 168' });
+    }
+
+    const now = Date.now();
+    const expiresAt = now + Math.round(ttlHours * 3600 * 1000);
+    const token = crypto.randomBytes(16).toString('hex');
+
+    db.prepare('INSERT INTO trip_shares (token, tripId, createdAt, expiresAt, revokedAt) VALUES (?,?,?,?,NULL)')
+      .run([token, id, now, expiresAt]);
+    saveDb();
+
+    res.status(201).json({
+      token,
+      tripId: id,
+      shareUrl: `/api/shared/${token}`,
+      createdAt: now,
+      expiresAt,
+      revoked: false,
+    });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to create share link' });
+  }
+});
+
+app.delete('/api/trips/:id/share', (req, res) => {
+  try {
+    const { id } = req.params;
+    const booking = dbGet('SELECT id FROM bookings WHERE id=?', [id]);
+    if (!booking) return res.status(404).json({ error: 'booking not found' });
+
+    const token = (req.body && req.body.token) || req.query.token;
+    const now = Date.now();
+    let active;
+    if (token) {
+      active = dbAll('SELECT token FROM trip_shares WHERE tripId=? AND token=? AND revokedAt IS NULL', [id, String(token)]);
+      db.prepare('UPDATE trip_shares SET revokedAt=? WHERE tripId=? AND token=? AND revokedAt IS NULL').run([now, id, String(token)]);
+    } else {
+      active = dbAll('SELECT token FROM trip_shares WHERE tripId=? AND revokedAt IS NULL', [id]);
+      db.prepare('UPDATE trip_shares SET revokedAt=? WHERE tripId=? AND revokedAt IS NULL').run([now, id]);
+    }
+    saveDb();
+    res.json({ ok: true, tripId: id, revokedCount: active.length });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to revoke share link' });
+  }
+});
+
+app.get('/api/shared/:token', (req, res) => {
+  try {
+    const { token } = req.params;
+    const share = dbGet('SELECT * FROM trip_shares WHERE token=?', [token]);
+    if (!share) return res.status(404).json({ error: 'share link not found' });
+    if (share.revokedAt != null) return res.status(410).json({ error: 'share link revoked' });
+    if (Date.now() > share.expiresAt) return res.status(410).json({ error: 'share link expired' });
+
+    const booking = dbGet('SELECT id, date, status, passengers FROM bookings WHERE id=?', [share.tripId]);
+    if (!booking) return res.status(404).json({ error: 'trip not found' });
+
+    const legs = dbAll(
+      'SELECT legIndex, serviceId, fromStation, toStation, dep, arr, coach, seat, platform, zone, classId FROM booking_legs WHERE bookingId=? ORDER BY legIndex',
+      [share.tripId]
+    );
+    const ts = dbGet('SELECT platform, zone, delayMinutes, revision FROM trip_state WHERE tripId=?', [share.tripId]) || {};
+    const firstLeg = legs[0] || {};
+    const svc = provider.getService(firstLeg.serviceId);
+    const passengers = JSON.parse(booking.passengers || '[]');
+
+    res.json({
+      readOnly: true,
+      tripId: booking.id,
+      date: booking.date || DEMO_DATE,
+      status: booking.status,
+      passengerCount: Array.isArray(passengers) ? passengers.length : 1,
+      service: svc ? { id: svc.id, name: svc.name || svc.id, railType: svc.railType } : null,
+      platform: ts.platform != null ? ts.platform : provider.getInitialPlatform(),
+      zone: ts.zone || defaultZoneForService(firstLeg.serviceId, firstLeg.coach),
+      delayMinutes: ts.delayMinutes || 0,
+      revision: ts.revision || 1,
+      legs,
+      sharedAt: share.createdAt,
+      expiresAt: share.expiresAt,
+    });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to load shared itinerary' });
+  }
+});
+
+// Disruption / planning alternatives for a trip
+app.post('/api/trips/:id/alternatives', (req, res) => {
+  try {
+    const { id } = req.params;
+    const booking = dbGet('SELECT * FROM bookings WHERE id=?', [id]);
+    if (!booking) return res.status(404).json({ error: 'booking not found' });
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (body.extraTransferMinutes != null) {
+      const etm = Number(body.extraTransferMinutes);
+      if (!Number.isFinite(etm) || etm < 0 || etm > 60) {
+        return res.status(400).json({ error: 'extraTransferMinutes must be between 0 and 60' });
+      }
+    }
+    if (body.maxBudget != null) {
+      const mb = Number(body.maxBudget);
+      if (!Number.isFinite(mb) || mb < 0) {
+        return res.status(400).json({ error: 'maxBudget must be a non-negative number' });
+      }
+    }
+
+    const legs = dbAll('SELECT * FROM booking_legs WHERE bookingId=? ORDER BY legIndex', [id]);
+    const firstLeg = legs[0] || {};
+    const lastLeg = legs[legs.length - 1] || firstLeg;
+    const from = firstLeg.fromStation || 'BSR';
+    const to = lastLeg.toStation || 'ADI';
+    const tripDate = booking.date || DEMO_DATE;
+    const origArrMin = hhmmToMinutes(lastLeg.arr) || 660;
+    const origFare = legs.reduce((s, l) => s + (l.fare || 0), 0);
+
+    const profile = normalizeAccessibilityProfile(body);
+    const { journeys } = searchJourneys({
+      date: tripDate,
+      from,
+      to,
+      mode: 'all',
+      party: 1,
+      budget: body.maxBudget != null ? Math.round(Number(body.maxBudget)) : null,
+      budgetMode: body.maxBudget != null ? 'strict' : null,
+      stepFree: profile.stepFreeRequired,
+      accessibilityProfile: profile,
+      sort: 'time',
+    });
+
+    const currentServiceIds = new Set(legs.map((l) => l.serviceId));
+    const candidates = journeys
+      .filter((j) => !j.legs.every((l) => currentServiceIds.has(l.serviceId)))
+      .map((j) => {
+        const last = j.legs[j.legs.length - 1];
+        const first = j.legs[0];
+        const timeDeltaMinutes = j.arrMin - origArrMin;
+        const fareDeltaInr = j.railFare - origFare;
+        const eligible = j.convenience.status !== 'ineligible' && j.capacity > 0;
+        return {
+          journeyId: j.journeyId,
+          legs: j.legs,
+          dep: first.dep,
+          arr: last.arr,
+          railFare: j.railFare,
+          capacity: j.capacity,
+          timeDeltaMinutes,
+          fareDeltaInr,
+          eligible,
+          planningOnly: true,
+          autoRebooked: false,
+          requiresConfirmation: true,
+          convenience: j.convenience,
+          note: 'Planning-only candidate; selecting rebook requires explicit confirmation and validated booking flow.',
+        };
+      });
+
+    res.json({
+      tripId: id,
+      date: tripDate,
+      from,
+      to,
+      reason: body.reason || 'disruption_review',
+      candidates,
+      count: candidates.length,
+    });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to compute alternatives' });
+  }
+});
+
+// Passenger services: meals, simulated insurance, assistance, lost & found
+app.get('/api/trips/:id/services', (req, res) => {
+  try {
+    const { id } = req.params;
+    const booking = dbGet('SELECT * FROM bookings WHERE id=?', [id]);
+    if (!booking) return res.status(404).json({ error: 'booking not found' });
+
+    const legs = dbAll('SELECT * FROM booking_legs WHERE bookingId=? ORDER BY legIndex', [id]);
+    const firstLeg = legs[0] || {};
+    const lastLeg = legs[legs.length - 1] || firstLeg;
+    const ts = dbGet('SELECT delayMinutes FROM trip_state WHERE tripId=?', [id]) || {};
+    const ds = getDemoState();
+
+    const firstMile = computeFirstMile({
+      serviceId: firstLeg.serviceId || 'H1',
+      clockMin: hhmmToMinutes(ds.clock),
+      mode: 'bus',
+      stationWalkMinutes: 6,
+      isDefaultDate: (booking.date || DEMO_DATE) === DEMO_DATE,
+    });
+    const lastMile = computeLastMile({
+      arrMin: hhmmToMinutes(lastLeg.arr) || 660,
+      delayMinutes: ts.delayMinutes || 0,
+      mode: 'bus',
+    });
+
+    const rows = dbAll('SELECT * FROM trip_services WHERE tripId=? ORDER BY createdAt DESC', [id]);
+    const records = rows.map((r) => ({
+      id: r.id,
+      tripId: r.tripId,
+      serviceType: r.serviceType,
+      status: r.status,
+      payload: JSON.parse(r.payload || '{}'),
+      totalInr: r.totalInr,
+      totalPaise: r.totalPaise,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    }));
+
+    res.json({
+      tripId: id,
+      catalog: {
+        meals: servicesDomain.MEALS_MENU,
+        insurance: servicesDomain.SIMULATED_INSURANCE_PLAN,
+        luggageGuidance: servicesDomain.LUGGAGE_GUIDANCE,
+        localTransport: {
+          outsideRailPayment: true,
+          firstMile,
+          lastMile,
+        },
+        officialLinks: servicesDomain.OFFICIAL_SUPPORT_LINKS,
+      },
+      records,
+    });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to load trip services' });
+  }
+});
+
+app.post('/api/trips/:id/services', (req, res) => {
+  try {
+    const { id } = req.params;
+    const booking = dbGet('SELECT * FROM bookings WHERE id=?', [id]);
+    if (!booking) return res.status(404).json({ error: 'booking not found' });
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const serviceType = String(body.serviceType || '').trim();
+    const idempotencyKey = body.idempotencyKey ? String(body.idempotencyKey) : null;
+
+    if (idempotencyKey) {
+      const existing = dbGet('SELECT * FROM trip_services WHERE tripId=? AND idempotencyKey=?', [id, idempotencyKey]);
+      if (existing) {
+        return res.json({
+          id: existing.id,
+          tripId: existing.tripId,
+          serviceType: existing.serviceType,
+          status: existing.status,
+          payload: JSON.parse(existing.payload || '{}'),
+          totalInr: existing.totalInr,
+          totalPaise: existing.totalPaise,
+          retried: true,
+          createdAt: existing.createdAt,
+          updatedAt: existing.updatedAt,
+        });
+      }
+    }
+
+    const legs = dbAll('SELECT * FROM booking_legs WHERE bookingId=? ORDER BY legIndex', [id]);
+    const tripClassIds = Array.from(new Set(legs.map((l) => l.classId || 'CC')));
+    const now = Date.now();
+    let payload = {};
+    let totalInr = 0;
+    let totalPaise = 0;
+    let status = 'confirmed_simulated';
+
+    if (serviceType === 'meal') {
+      if (body.legIndex != null) {
+        const li = Number(body.legIndex);
+        if (!Number.isInteger(li) || !legs.some((l) => l.legIndex === li)) {
+          return res.status(400).json({ error: 'invalid legIndex for this booking' });
+        }
+      }
+      const quote = servicesDomain.quoteMealOrder(body.items, tripClassIds);
+      if (!quote.ok) return res.status(400).json({ error: quote.error });
+      totalInr = quote.totalInr;
+      totalPaise = quote.totalPaise;
+      payload = {
+        items: quote.items,
+        legIndex: body.legIndex != null ? Number(body.legIndex) : 0,
+        deliveryMode: 'simulated_seat_delivery',
+      };
+    } else if (serviceType === 'insurance') {
+      if (body.optIn !== true) {
+        return res.status(400).json({ error: 'explicit optIn=true required for simulated insurance' });
+      }
+      totalInr = servicesDomain.SIMULATED_INSURANCE_PLAN.priceInr;
+      totalPaise = servicesDomain.SIMULATED_INSURANCE_PLAN.pricePaise;
+      status = 'opted_in_simulated';
+      payload = {
+        planId: servicesDomain.SIMULATED_INSURANCE_PLAN.planId,
+        simulated: true,
+        disclaimer: servicesDomain.SIMULATED_INSURANCE_PLAN.disclaimer,
+      };
+    } else if (serviceType === 'assistance') {
+      const assistanceType = String(body.assistanceType || '').trim();
+      if (!servicesDomain.ALLOWED_ASSISTANCE_TYPES.has(assistanceType)) {
+        return res.status(400).json({ error: 'invalid assistanceType' });
+      }
+      const notes = body.notes != null ? String(body.notes).slice(0, 500) : '';
+      status = 'acknowledged_local_demo';
+      payload = {
+        assistanceType,
+        notes,
+        dispatchedToStation: false,
+        officialLinks: servicesDomain.OFFICIAL_SUPPORT_LINKS,
+      };
+    } else if (serviceType === 'lost_found') {
+      const itemDescription = String(body.itemDescription || '').trim();
+      if (!itemDescription || itemDescription.length > 300) {
+        return res.status(400).json({ error: 'itemDescription required (1..300 chars)' });
+      }
+      const location = body.location != null ? String(body.location).trim().slice(0, 150) : 'Unknown';
+      const reportedTime = body.reportedTime != null ? String(body.reportedTime).trim().slice(0, 60) : '';
+      status = 'logged_local_demo';
+      payload = {
+        itemDescription,
+        location,
+        reportedTime,
+      };
+    } else {
+      return res.status(400).json({ error: 'invalid serviceType; expected meal, insurance, assistance, or lost_found' });
+    }
+
+    const serviceId = 'svc_' + crypto.randomBytes(8).toString('hex');
+    db.prepare(
+      'INSERT INTO trip_services (id, tripId, serviceType, status, payload, totalInr, totalPaise, idempotencyKey, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?)'
+    ).run([serviceId, id, serviceType, status, JSON.stringify(payload), totalInr, totalPaise, idempotencyKey, now, now]);
+    saveDb();
+
+    res.status(201).json({
+      id: serviceId,
+      tripId: id,
+      serviceType,
+      status,
+      payload,
+      totalInr,
+      totalPaise,
+      createdAt: now,
+      updatedAt: now,
+    });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to create trip service' });
+  }
+});
+
+app.patch('/api/trips/:id/services', (req, res) => {
+  try {
+    const { id } = req.params;
+    const booking = dbGet('SELECT id FROM bookings WHERE id=?', [id]);
+    if (!booking) return res.status(404).json({ error: 'booking not found' });
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const serviceId = String(body.serviceId || '').trim();
+    const action = String(body.action || '').trim();
+    if (!serviceId || !['cancel', 'remove', 'update_status'].includes(action)) {
+      return res.status(400).json({ error: 'serviceId and valid action (cancel|remove|update_status) required' });
+    }
+
+    const row = dbGet('SELECT * FROM trip_services WHERE id=? AND tripId=?', [serviceId, id]);
+    if (!row) return res.status(404).json({ error: 'service record not found' });
+
+    let nextStatus = row.status;
+    if (action === 'cancel' || action === 'remove') {
+      nextStatus = row.serviceType === 'insurance' ? 'removed' : 'cancelled';
+    } else if (action === 'update_status') {
+      const requested = String(body.status || '').trim();
+      if (!['cancelled', 'removed', 'resolved', 'confirmed_simulated'].includes(requested)) {
+        return res.status(400).json({ error: 'invalid status value' });
+      }
+      nextStatus = requested;
+    }
+
+    const now = Date.now();
+    db.prepare('UPDATE trip_services SET status=?, updatedAt=? WHERE id=? AND tripId=?').run([nextStatus, now, serviceId, id]);
+    saveDb();
+
+    res.json({
+      id: row.id,
+      tripId: row.tripId,
+      serviceType: row.serviceType,
+      status: nextStatus,
+      payload: JSON.parse(row.payload || '{}'),
+      totalInr: row.totalInr,
+      totalPaise: row.totalPaise,
+      createdAt: row.createdAt,
+      updatedAt: now,
+    });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to update trip service' });
+  }
+});
+
+// Offer / coupon validation
+app.post('/api/offers/validate', (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (typeof body.code !== 'string' || !body.code.trim()) {
+      return res.status(400).json({ error: 'code string is required' });
+    }
+
+    let fareInr = null;
+    let referenceDate = DEMO_DATE;
+    let alreadyUsed = false;
+    const cleanCode = body.code.trim().toUpperCase();
+
+    if (body.bookingId) {
+      const bId = String(body.bookingId).trim();
+      const booking = dbGet('SELECT id, date FROM bookings WHERE id=?', [bId]);
+      if (!booking) return res.status(404).json({ error: 'booking not found' });
+      referenceDate = booking.date || DEMO_DATE;
+      const legs = dbAll('SELECT fare FROM booking_legs WHERE bookingId=?', [bId]);
+      fareInr = legs.reduce((s, l) => s + (l.fare || 0), 0);
+      const used = dbGet('SELECT code FROM offer_uses WHERE bookingId=? AND code=?', [bId, cleanCode]);
+      alreadyUsed = Boolean(used);
+    }
+
+    if (body.fareInr != null) {
+      const f = Number(body.fareInr);
+      if (!Number.isFinite(f) || f < 0) return res.status(400).json({ error: 'fareInr must be non-negative' });
+      fareInr = Math.round(f);
+    } else if (body.farePaise != null) {
+      const p = Number(body.farePaise);
+      if (!Number.isFinite(p) || p < 0) return res.status(400).json({ error: 'farePaise must be non-negative' });
+      fareInr = Math.round(p / 100);
+    }
+
+    if (fareInr == null) {
+      return res.status(400).json({ error: 'fareInr, farePaise, or bookingId required' });
+    }
+
+    const result = servicesDomain.evaluateOffer({
+      code: cleanCode,
+      fareInr,
+      referenceDate,
+      alreadyUsed,
+    });
+
+    if (result.valid && body.apply === true && body.bookingId) {
+      db.prepare('INSERT INTO offer_uses (bookingId, code, discountInr, createdAt) VALUES (?,?,?,?)')
+        .run([String(body.bookingId).trim(), result.code, result.discountInr, Date.now()]);
+      saveDb();
+    }
+
+    res.json(result);
+  } catch (_) {
+    res.status(500).json({ error: 'failed to validate offer' });
+  }
+});
+
+// Support cases (complaints, inquiries)
+app.get('/api/support/cases', (req, res) => {
+  try {
+    const { bookingId } = req.query;
+    const rows = bookingId
+      ? dbAll('SELECT * FROM support_cases WHERE bookingId=? ORDER BY createdAt DESC', [String(bookingId)])
+      : dbAll('SELECT * FROM support_cases ORDER BY createdAt DESC LIMIT 50');
+    res.json({
+      cases: rows,
+      count: rows.length,
+      officialLinks: servicesDomain.OFFICIAL_SUPPORT_LINKS,
+    });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to list support cases' });
+  }
+});
+
+app.post('/api/support/cases', (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const category = String(body.category || '').trim();
+    if (!servicesDomain.ALLOWED_SUPPORT_CATEGORIES.has(category)) {
+      return res.status(400).json({ error: 'invalid category' });
+    }
+    const description = String(body.description || '').trim();
+    if (!description || description.length > 1000) {
+      return res.status(400).json({ error: 'description required (1..1000 chars)' });
+    }
+
+    let bookingId = null;
+    if (body.bookingId) {
+      bookingId = String(body.bookingId).trim();
+      const b = dbGet('SELECT id FROM bookings WHERE id=?', [bookingId]);
+      if (!b) return res.status(404).json({ error: 'booking not found' });
+    }
+
+    let stationCode = null;
+    if (body.stationCode) {
+      stationCode = String(body.stationCode).trim().toUpperCase();
+      if (!provider.getStation(stationCode)) {
+        return res.status(400).json({ error: 'unknown stationCode' });
+      }
+    }
+
+    const channel = body.channel === 'voice' ? 'voice' : 'web';
+    const caseId = 'case_' + crypto.randomBytes(8).toString('hex');
+    const now = Date.now();
+    db.prepare(
+      'INSERT INTO support_cases (id, bookingId, stationCode, category, description, channel, status, createdAt) VALUES (?,?,?,?,?,?,?,?)'
+    ).run([caseId, bookingId, stationCode, category, description, channel, 'open', now]);
+    saveDb();
+
+    res.status(201).json({
+      id: caseId,
+      bookingId,
+      stationCode,
+      category,
+      description,
+      channel,
+      status: 'open',
+      simulated: true,
+      officialLinks: servicesDomain.OFFICIAL_SUPPORT_LINKS,
+      createdAt: now,
+    });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to create support case' });
+  }
+});
 
 // Serve built client in production through a single origin; /api routes take precedence.
 app.use(express.static(path.join(__dirname, 'dist')));
