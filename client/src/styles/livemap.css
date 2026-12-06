@@ -106,22 +106,22 @@ html[data-theme='dark'] .route-map-live.leaflet-container {
 
 .rm-train-pulse {
   position: absolute;
-  inset: 0;
+  inset: -4px;
   border-radius: 50%;
-  background: rgba(25, 85, 187, 0.32);
+  background: rgba(7, 86, 201, 0.34);
   animation: rmPulse 2.2s ease-out infinite;
 }
 
 .rm-train-core {
   position: absolute;
-  inset: 4px;
+  inset: 0;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--brand-amber, #f2a900);
-  color: var(--brand-navy, #132744);
-  border: 2px solid var(--brand-navy, #132744);
-  box-shadow: 0 6px 16px rgba(15, 32, 60, 0.34);
+  background: #ffffff;
+  color: #10243b;
+  border: 2px solid #10243b;
+  box-shadow: 0 3px 10px rgba(16, 36, 59, 0.38), 0 0 0 2px rgba(255, 255, 255, 0.78);
 }
 
 /* Device location marker */
@@ -185,15 +185,67 @@ html[data-theme='dark'] .route-map-live.leaflet-container {
   pointer-events: none;
 }
 
-.route-map-fit-btn {
+.route-map-toolbar {
   position: absolute;
   top: 10px;
   right: 10px;
   z-index: 500;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: calc(100% - 150px);
+}
+
+.route-map-style-switcher {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-sm, 4px);
+  border: 1px solid var(--border, #D8E0E8);
+  background: var(--panel, #fff);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.route-map-style-btn {
+  min-height: 32px;
+  padding: 4px 9px;
+  border: none;
+  border-right: 1px solid var(--border, #D8E0E8);
+  background: transparent;
+  color: var(--text, #13233B);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.route-map-style-btn:last-child {
+  border-right: none;
+}
+
+.route-map-style-btn:hover:not(.is-active) {
+  background: var(--bg-soft, #EDF1F6);
+  color: var(--action, #0756C9);
+}
+
+.route-map-style-btn.is-active {
+  background: var(--action, #0756C9);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.route-map-style-btn:focus-visible {
+  outline: 2px solid var(--action, #0756C9);
+  outline-offset: -2px;
+}
+
+.route-map-fit-btn {
   min-height: 32px;
   padding: 4px 10px;
   border-radius: var(--radius-sm, 4px);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border, #D8E0E8);
   background: var(--panel, #fff);
   color: var(--text, #13233B);
   font-size: 12px;
@@ -207,8 +259,12 @@ html[data-theme='dark'] .route-map-live.leaflet-container {
   color: var(--action, #0756C9);
 }
 
+.route-map-fit-btn:focus-visible {
+  outline: 2px solid var(--action, #0756C9);
+  outline-offset: 1px;
+}
+
 .route-map-fit-btn.is-inline {
-  position: static;
   box-shadow: none;
 }
 

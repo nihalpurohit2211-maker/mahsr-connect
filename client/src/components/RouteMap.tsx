@@ -70,12 +70,43 @@ const LANDMARKS: LandmarkOption[] = [
   { id: 'ahm-exit', label: 'Ahmedabad Exit 2 · Bay B', lat: 23.022, lng: 72.573 },
 ];
 
-const TILE_LIGHT =
-  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
-const TILE_DARK =
-  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
-const TILE_ATTRIBUTION =
-  'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a> — Esri, DeLorme, NAVTEQ';
+type MapStyle = 'map' | 'osm' | 'satellite';
+
+interface TileConfig {
+  url: string;
+  attribution: string;
+  subdomains?: string;
+  label: string;
+}
+
+const TILE_CONFIGS: Record<'mapLight' | 'mapDark' | 'osm' | 'satellite', TileConfig> = {
+  mapLight: {
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a>',
+    subdomains: 'abcd',
+    label: 'CARTO Voyager',
+  },
+  mapDark: {
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a>',
+    subdomains: 'abcd',
+    label: 'CARTO Dark',
+  },
+  osm: {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors',
+    label: 'OpenStreetMap',
+  },
+  satellite: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution:
+      'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a> — Source: Esri, Maxar, Earthstar Geographics',
+    label: 'Satellite',
+  },
+};
 
 function toMinutes(hhmm: string): number {
   const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
@@ -160,11 +191,14 @@ function stationIcon(className: string, label: string) {
 const TRAIN_ICON_HTML = `
   <span class="rm-train-pulse"></span>
   <span class="rm-train-core">
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <rect x="4" y="3" width="16" height="14" rx="4" />
-      <path d="M4 10h16M8 21l2-4M16 21l-2-4" />
-      <circle cx="8.5" cy="13.5" r="1" fill="currentColor" />
-      <circle cx="15.5" cy="13.5" r="1" fill="currentColor" />
+    <svg viewBox="0 0 36 36" width="26" height="26" fill="none" aria-hidden="true">
+      <path d="M3 20C5 13.5 11.5 11 20.5 11H26C30.2 11 33.4 14.8 34.4 19.3C34.7 20.6 33.7 21.8 32.2 21.8H4.5C3.4 21.8 2.7 21 3 20Z" fill="#FFFFFF" stroke="#10243B" stroke-width="1.5" stroke-linejoin="round" />
+      <path d="M23.5 12.6H27.3C29.6 12.6 31.5 14.3 32.3 16.5H25.7C24.5 16.5 23.7 15.6 23.5 12.6Z" fill="#10243B" />
+      <path d="M3.7 18.9H25C28.1 18.9 30.8 17.8 33 17.8L33.6 19.4C31 19.8 28.2 20.7 25 20.7H3.5Z" fill="#0756C9" />
+      <rect x="7" y="13.8" width="3.4" height="2.6" rx="0.8" fill="#10243B" />
+      <rect x="12" y="13.8" width="3.4" height="2.6" rx="0.8" fill="#10243B" />
+      <rect x="17" y="13.8" width="3.4" height="2.6" rx="0.8" fill="#10243B" />
+      <line x1="2.5" y1="24.5" x2="33.5" y2="24.5" stroke="#10243B" stroke-width="1.5" stroke-linecap="round" />
     </svg>
   </span>`;
 
@@ -311,9 +345,13 @@ export default function RouteMap({
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const trainMarkerRef = useRef<L.Marker | null>(null);
   const deviceMarkerRef = useRef<L.Marker | null>(null);
+  const [mapStyle, setMapStyle] = useState<MapStyle>('map');
   const [tileError, setTileError] = useState(false);
   const [tileRetryKey, setTileRetryKey] = useState(0);
   const activeBoundsRef = useRef<L.LatLngBounds | null>(null);
+  const activeTileConfigKey =
+    mapStyle === 'map' ? (resolvedTheme === 'dark' ? 'mapDark' : 'mapLight') : mapStyle;
+  const activeTileLabel = TILE_CONFIGS[activeTileConfigKey].label;
 
   // Create the map once.
   useEffect(() => {
@@ -347,15 +385,18 @@ export default function RouteMap({
     };
   }, []);
 
-  // Base tiles follow the app theme.
+  // Base tiles follow the app theme and selected map style.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const layer = L.tileLayer(resolvedTheme === 'dark' ? TILE_DARK : TILE_LIGHT, {
-      attribution: TILE_ATTRIBUTION,
+    const cfg = TILE_CONFIGS[activeTileConfigKey];
+    const layer = L.tileLayer(cfg.url, {
+      attribution: cfg.attribution,
+      subdomains: cfg.subdomains ?? 'abc',
       maxZoom: 19,
     }).addTo(map);
     let errors = 0;
+    setTileError(false);
     layer.on('tileerror', () => {
       errors += 1;
       if (errors >= 3) setTileError(true);
@@ -364,7 +405,7 @@ export default function RouteMap({
     return () => {
       layer.remove();
     };
-  }, [resolvedTheme, tileRetryKey]);
+  }, [activeTileConfigKey, tileRetryKey]);
 
   // Route line + station markers.
   useEffect(() => {
@@ -380,13 +421,21 @@ export default function RouteMap({
     L.polyline(
       CORRIDOR.map((station) => [station.lat, station.lng] as LatLngTuple),
       {
-        color: resolvedTheme === 'dark' ? '#7f93b4' : '#8596ab',
+        color: mapStyle === 'satellite' ? '#CBD5E1' : resolvedTheme === 'dark' ? '#7f93b4' : '#8596ab',
         weight: 3,
-        opacity: 0.6,
+        opacity: mapStyle === 'satellite' ? 0.8 : 0.6,
         dashArray: '5 6',
         lineCap: 'round',
       }
     ).addTo(group);
+
+    // Soft halo under the active line for clarity (brighter on satellite).
+    L.polyline(routeLatLngs, {
+      color: mapStyle === 'satellite' ? '#FFFFFF' : routeColor,
+      weight: mapStyle === 'satellite' ? 10 : 12,
+      opacity: mapStyle === 'satellite' ? 0.45 : 0.14,
+      lineCap: 'round',
+    }).addTo(group);
 
     // Selected journey rail segments: solid.
     const activeLine = L.polyline(routeLatLngs, {
@@ -395,14 +444,6 @@ export default function RouteMap({
       opacity: 0.96,
       lineCap: 'round',
       lineJoin: 'round',
-    }).addTo(group);
-
-    // Soft halo under the active line for clarity.
-    L.polyline(routeLatLngs, {
-      color: routeColor,
-      weight: 12,
-      opacity: 0.14,
-      lineCap: 'round',
     }).addTo(group);
 
     const start = Math.min(originIndex, destinationIndex);
@@ -457,6 +498,7 @@ export default function RouteMap({
     effectiveArr,
     delayMinutes,
     resolvedTheme,
+    mapStyle,
     routeColor,
     hasBulletLeg,
   ]);
@@ -612,21 +654,45 @@ export default function RouteMap({
               <span className="route-map-live-dot" />
               Live map
             </span>
-            <button
-              type="button"
-              className="route-map-fit-btn"
-              onClick={fitRouteView}
-              aria-label="Reset map view to selected route"
-              title="Reset map view"
-            >
-              Fit route
-            </button>
+            <div className="route-map-toolbar">
+              <div className="route-map-style-switcher" role="group" aria-label="Map style">
+                {(
+                  [
+                    { id: 'map', label: 'Map' },
+                    { id: 'osm', label: 'OSM' },
+                    { id: 'satellite', label: 'Satellite' },
+                  ] as const
+                ).map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    className={`route-map-style-btn${mapStyle === option.id ? ' is-active' : ''}`}
+                    aria-pressed={mapStyle === option.id}
+                    onClick={() => {
+                      setTileError(false);
+                      setMapStyle(option.id);
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="route-map-fit-btn"
+                onClick={fitRouteView}
+                aria-label="Reset map view to selected route"
+                title="Reset map view"
+              >
+                Fit route
+              </button>
+            </div>
           </>
         )}
         {tileError && (
           <div className="route-map-offline" role="region" aria-label="Offline corridor schematic">
             <div className="route-map-offline-bar">
-              <span>Offline corridor schematic (Esri tiles unavailable)</span>
+              <span>Offline corridor schematic (Map tiles unavailable)</span>
               <button
                 type="button"
                 className="route-map-fit-btn is-inline"
@@ -715,8 +781,29 @@ export default function RouteMap({
                       );
                     })}
                     {trainPt && (
-                      <g>
-                        <circle cx={trainPt.x} cy={trainPt.y} r="8" fill="var(--brand-amber, #A85D12)" stroke="var(--navy, #10243B)" strokeWidth="2" />
+                      <g transform={`translate(${trainPt.x.toFixed(1)}, ${trainPt.y.toFixed(1)})`}>
+                        <circle cx="0" cy="0" r="14" fill="#FFFFFF" stroke="#10243B" strokeWidth="2" />
+                        <g transform="translate(-12, -12) scale(0.667)">
+                          <path
+                            d="M3 20C5 13.5 11.5 11 20.5 11H26C30.2 11 33.4 14.8 34.4 19.3C34.7 20.6 33.7 21.8 32.2 21.8H4.5C3.4 21.8 2.7 21 3 20Z"
+                            fill="#FFFFFF"
+                            stroke="#10243B"
+                            strokeWidth="1.5"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M23.5 12.6H27.3C29.6 12.6 31.5 14.3 32.3 16.5H25.7C24.5 16.5 23.7 15.6 23.5 12.6Z"
+                            fill="#10243B"
+                          />
+                          <path
+                            d="M3.7 18.9H25C28.1 18.9 30.8 17.8 33 17.8L33.6 19.4C31 19.8 28.2 20.7 25 20.7H3.5Z"
+                            fill="#0756C9"
+                          />
+                          <rect x="7" y="13.8" width="3.4" height="2.6" rx="0.8" fill="#10243B" />
+                          <rect x="12" y="13.8" width="3.4" height="2.6" rx="0.8" fill="#10243B" />
+                          <rect x="17" y="13.8" width="3.4" height="2.6" rx="0.8" fill="#10243B" />
+                          <line x1="2.5" y1="24.5" x2="33.5" y2="24.5" stroke="#10243B" strokeWidth="1.5" strokeLinecap="round" />
+                        </g>
                       </g>
                     )}
                   </>
@@ -731,7 +818,7 @@ export default function RouteMap({
       </div>
 
       <div className="route-legend">
-        <span>{tileError ? 'Offline SVG schematic' : 'Live corridor · Esri map · Approx. pins'}</span>
+        <span>{tileError ? 'Offline SVG schematic' : `Live corridor · ${activeTileLabel} · Approx. pins`}</span>
         <span className="route-legend-items">
           <span className="corridor-legend-rail">Corridor (dashed)</span>
           <span className="corridor-legend-bullet">Selected (solid)</span>
