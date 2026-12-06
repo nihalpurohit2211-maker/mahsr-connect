@@ -13,6 +13,32 @@ function freeCount(coach: CoachAvailability): number {
   return coach.seats.filter((seat) => seat.free).length;
 }
 
+function ArrowLeftIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M19 12H5" />
+      <path d="M12 19l-7-7 7-7" />
+    </svg>
+  );
+}
+
+function ArrowRightIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 12h14" />
+      <path d="M12 5l7 7-7 7" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 6L9 17l-5-5" />
+    </svg>
+  );
+}
+
 export default function CoachPicker({
   coaches,
   activeCoach,
@@ -59,7 +85,7 @@ export default function CoachPicker({
         </figcaption>
       </figure>
 
-      <div className="coach-navigation">
+      <div className="coach-navigation booking-coach-navigation">
         <button
           type="button"
           className="booking-choice booking-coach-arrow"
@@ -67,7 +93,7 @@ export default function CoachPicker({
           disabled={disabled || !previous}
           onClick={() => move(-1)}
         >
-          <span aria-hidden="true">←</span>
+          <ArrowLeftIcon />
         </button>
         <p role="status" aria-live="polite">
           Coach <strong>{activeCoach || '—'}</strong>
@@ -86,7 +112,7 @@ export default function CoachPicker({
           disabled={disabled || !next}
           onClick={() => move(1)}
         >
-          <span aria-hidden="true">→</span>
+          <ArrowRightIcon />
         </button>
       </div>
 
@@ -131,7 +157,7 @@ export default function CoachPicker({
                 <span className="coach-car-count">{isFull ? 'Full' : `${free} free`}</span>
                 {picked > 0 && (
                   <span className="coach-car-picked">
-                    <span aria-hidden="true">✓</span> {picked}
+                    <CheckIcon /> {picked}
                   </span>
                 )}
               </button>
