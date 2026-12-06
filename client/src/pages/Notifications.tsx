@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { useApp } from '../context/AppContext';
+import { useEffect, useMemo, useState } from 'react';
+import { DEMO_SEQUENCE, useApp } from '../context/AppContext';
 import { useNotifications, type NotificationKind } from '../hooks/useNotifications';
 import Icon, { type IconName } from '../components/Icon';
 import PhoneAlertsCard from '../components/PhoneAlertsCard';
@@ -18,16 +18,56 @@ const KIND_ICON: Record<NotificationKind, IconName> = {
 type Filter = 'all' | 'unread';
 
 export default function Notifications({ navigate }: { navigate: (to: string) => void }) {
-  const { activeTripId, trip } = useApp();
+  const { activeTripId, trip, clock, demoState, demoActions } = useApp();
   const { notifications, unreadCount, markRead, markAllRead, clearReadState } = useNotifications();
   const [filter, setFilter] = useState<Filter>('all');
+  const [autoPlay, setAutoPlay] = useState(false);
+  const [noBookingNote, setNoBookingNote] = useState(false);
+  const [stepBusy, setStepBusy] = useState(false);
+
+  useEffect(() => {
+    const onAutoPlayChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ autoPlay?: boolean }>).detail;
+      setAutoPlay(Boolean(detail?.autoPlay));
+    };
+    window.addEventListener('mahsr:demo-autoplay-changed', onAutoPlayChanged);
+    return () => window.removeEventListener('mahsr:demo-autoplay-changed', onAutoPlayChanged);
+  }, []);
+
+  useEffect(() => {
+    if (activeTripId) setNoBookingNote(false);
+  }, [activeTripId]);
 
   const visible = useMemo(
     () => (filter === 'unread' ? notifications.filter((item) => !item.read) : notifications),
     [filter, notifications]
   );
 
-  const journeyCount = notifications.filter((item) => item.kind !== 'info').length;
+  const journeyCount = notifications.filter((item) => !item.id.startsWith('tip-')).length;
+  const sequenceComplete = demoState.stageIndex >= DEMO_SEQUENCE.length;
+  const nextStep = DEMO_SEQUENCE[demoState.stageIndex] || null;
+  const progressPct = Math.round((demoState.stageIndex / DEMO_SEQUENCE.length) * 100);
+
+  const handleFastForward = () => {
+    if (!activeTripId) {
+      setNoBookingNote(true);
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('mahsr:demo-fast-forward', { detail: { action: 'toggle' } }));
+  };
+
+  const handleStepOnce = async () => {
+    if (stepBusy || sequenceComplete || !activeTripId) return;
+    if (autoPlay) {
+      window.dispatchEvent(new CustomEvent('mahsr:demo-fast-forward', { detail: { action: 'pause' } }));
+    }
+    setStepBusy(true);
+    try {
+      await demoActions.nextEvent(activeTripId);
+    } finally {
+      setStepBusy(false);
+    }
+  };
 
   return (
     <div className="account-page notifications-page">
@@ -48,6 +88,124 @@ export default function Notifications({ navigate }: { navigate: (to: string) => 
           </button>
         </div>
       </header>
+
+      <section
+        aria-label="Demo journey playback"
+        style={{
+          background: 'var(--panel, #FFFFFF)',
+          border: '1px solid var(--border, #D8E0E8)',
+          borderRadius: '6px',
+          padding: '14px 16px',
+          marginBottom: '16px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div>
+            <strong style={{ fontSize: '14px', color: 'var(--text, #13233B)' }}>
+              Sample journey playback
+            </strong>
+            <div style={{ fontSize: '13px', color: 'var(--text-muted, #53657B)', marginTop: '2px' }}>
+              Time <strong className="tabular">{clock}</strong> · Stage{' '}
+              <strong className="tabular">
+                {demoState.stageIndex}/{DEMO_SEQUENCE.length}
+              </strong>
+              {nextStep ? ` · Next: ${nextStep.label}` : ' · Sequence complete'}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={autoPlay ? 'btn-outline' : 'btn'}
+              disabled={Boolean(activeTripId) && sequenceComplete}
+              aria-pressed={autoPlay}
+              onClick={handleFastForward}
+              style={{
+                minHeight: '44px',
+                borderRadius: '4px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+              }}
+            >
+              <Icon name={autoPlay ? 'clock' : 'chevron-right'} size={16} />
+              {autoPlay ? 'Pause fast-forward' : 'Fast-forward demo journey'}
+            </button>
+
+            <button
+              type="button"
+              className="btn-outline"
+              disabled={!activeTripId || stepBusy || sequenceComplete}
+              onClick={handleStepOnce}
+              style={{ minHeight: '44px', borderRadius: '4px' }}
+            >
+              Next event →
+            </button>
+          </div>
+        </div>
+
+        <div
+          aria-hidden="true"
+          style={{
+            height: '4px',
+            width: '100%',
+            background: 'var(--bg-soft, #EDF1F6)',
+            borderRadius: '4px',
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              height: '100%',
+              width: `${progressPct}%`,
+              background: 'var(--action, #0756C9)',
+              transition: 'width 200ms ease',
+            }}
+          />
+        </div>
+
+        {noBookingNote && !activeTripId && (
+          <div
+            role="note"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap',
+              padding: '10px 12px',
+              borderRadius: '4px',
+              border: '1px solid var(--warning, #A85D12)',
+              background: 'var(--bg, #F5F7FA)',
+              fontSize: '13px',
+              color: 'var(--text, #13233B)',
+            }}
+          >
+            <span>
+              No active booking yet. Book a sample trip first to run the 7-stage fast-forward and stream live notifications.
+            </span>
+            <button
+              type="button"
+              className="btn"
+              style={{ minHeight: '44px', borderRadius: '4px' }}
+              onClick={() => navigate('/search')}
+            >
+              Book a demo trip
+            </button>
+          </div>
+        )}
+      </section>
 
       <div className="notifications-summary">
         <span>
