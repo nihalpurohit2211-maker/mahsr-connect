@@ -1,11 +1,18 @@
 import { useApp } from '../context/AppContext';
+import Icon from './Icon';
+
+const FONT_SCALE_LABELS: Record<'normal' | 'large' | 'xl', string> = {
+  normal: '100%',
+  large: '125%',
+  xl: '150%',
+};
 
 /**
- * Compact navbar accessibility controls. Text size was removed from the
- * navbar and now lives in Settings → Appearance so the header stays quiet.
+ * Compact navbar accessibility controls: step-free routing toggle and text-size cycler.
  */
 export default function A11yControls() {
-  const { a11y, toggleStepFree } = useApp();
+  const { a11y, toggleStepFree, cycleFontScale } = useApp();
+  const scaleLabel = FONT_SCALE_LABELS[a11y.fontScale] ?? '100%';
 
   return (
     <div className="a11y-toggle" role="group" aria-label="Accessibility controls">
@@ -17,21 +24,22 @@ export default function A11yControls() {
         title="Toggle step-free routing preference"
         aria-label={`Step-free routing ${a11y.stepFree ? 'on' : 'off'}`}
       >
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M16 18a6 6 0 1 1-9-7m3-3 1 6h6l3 6 2-1M11 11h5" />
-          <circle cx="10" cy="4" r="1" fill="currentColor" />
-        </svg>
+        <Icon name="accessibility" size={18} />
         <span className="a11y-btn-label">Step-Free</span>
+      </button>
+
+      <button
+        type="button"
+        className="a11y-btn a11y-btn-text"
+        aria-pressed={a11y.fontScale !== 'normal'}
+        onClick={cycleFontScale}
+        title={`Cycle text size (current: ${a11y.fontScale})`}
+        aria-label={`Text size ${a11y.fontScale} (${scaleLabel}). Activate to change.`}
+      >
+        <span className="a11y-text-glyph" aria-hidden="true">
+          Aa
+        </span>
+        <span className="a11y-btn-label">{scaleLabel}</span>
       </button>
     </div>
   );
