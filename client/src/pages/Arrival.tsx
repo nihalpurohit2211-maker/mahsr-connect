@@ -1,11 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import './travel.css';
 import Alerts from '../components/Alerts';
+import Icon from '../components/Icon';
 
 const STOPS: Record<string, string> = {
-  B: 'Boisar',
-  S: 'Surat',
-  A: 'Ahmedabad',
+  M: 'Mumbai BKC',
+  THN: 'Thane',
+  VIR: 'Virar',
+  BSR: 'Boisar',
+  VAP: 'Vapi',
+  BLM: 'Bilimora',
+  SRT: 'Surat',
+  BRC: 'Bharuch',
+  VDD: 'Vadodara',
+  AND: 'Anand',
+  ADI: 'Ahmedabad',
+  SBR: 'Sabarmati',
 };
 
 function toMinutes(hhmm: string): number {
@@ -49,7 +60,7 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
 
   const legs = trip?.legs || [];
   const last = legs[legs.length - 1];
-  const destinationName = STOPS[last?.toStation || 'A'] || 'Ahmedabad';
+  const destinationName = STOPS[last?.toStation || 'ADI'] || 'Ahmedabad';
 
   const arrInfo = scenario?.arrival || { exit: 'Exit 2', pickup: 'Bay B', minutes: 4 };
   const lastMile = scenario?.lastMile;
@@ -132,111 +143,129 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <section className="card" aria-label="Arrival and onward travel">
-        <div className="section">
+    <div className="travel-page">
+      <section className="travel-section" aria-label="Arrival and onward travel">
+        <div className="travel-sign">
           <div>
-            <div className="eyebrow">
-              {t('arrival.title', { exit: exitLabel, bay: pickupBay })} · {destinationName} · {actualArr}
+            <span className="travel-sim-badge travel-mb-sm">
+              <Icon name="location" size={14} />
+              Arrival &amp; onward handoff · Simulated
+            </span>
+            <h1>{exitLabel} · {pickupBay}</h1>
+            <p className="travel-sign-context">
+              {destinationName} · {t('arrival.title', { exit: exitLabel, bay: pickupBay })} at {actualArr} IST
               {delayMinutes > 0 ? ` (+${delayMinutes} min)` : ''}
-            </div>
-            <h1 style={{ marginBottom: 4 }}>
-              {exitLabel} · {pickupBay}
-            </h1>
-            <p className="route">
+            </p>
+            <p className="travel-sign-route">
               {lang === 'en'
                 ? `${exitWalk}-minute exit walk to pickup bay · Final destination: ${lastMile?.to || 'Sample home, Ahmedabad'}`
                 : `${t('arrival.exitWalk', { min: exitWalk })} (${exitWalk} min) · ${lastMile?.to || 'Sample home, Ahmedabad'}`}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className={speaking ? 'btn' : 'btn-ghost'}
-              onClick={() => (speaking ? stopSpeaking() : speak(spokenText))}
-            >
-              {speaking ? t('trip.stopReading') : t('trip.speak')}
+          <div className="travel-sign-actions">
+            <button type="button" className="btn" onClick={finishTrip}>
+              <Icon name="home" size={18} />
+              {t('arrival.imHome')}
             </button>
             <button
               type="button"
               className="btn-outline"
               onClick={() => navigate(`/ticket/${id}`)}
             >
+              <Icon name="ticket" size={18} />
               Reopen ticket / QR
+            </button>
+            <button
+              type="button"
+              className={speaking ? 'btn' : 'btn-ghost'}
+              onClick={() => (speaking ? stopSpeaking() : speak(spokenText))}
+            >
+              <Icon name={speaking ? 'audio-off' : 'audio'} size={18} />
+              {speaking ? t('trip.stopReading') : t('trip.speak')}
             </button>
           </div>
         </div>
 
-        <div className="card-body">
+        <div className="travel-body">
           {missedBus && (
-            <div className="status warn" role="status" style={{ marginTop: 0, marginBottom: 16 }}>
-              <strong>
-                {delayMinutes} min rail delay → missed {normalBusDep} {busName} → next bus{' '}
-                {actualBusDep}, home ETA {homeEta}.
-              </strong>
+            <div className="status warn travel-mt-0 travel-mb-md" role="status">
+              <span className="travel-inline-icon">
+                <Icon name="alert" size={18} />
+                <strong>
+                  {delayMinutes} min rail delay: missed {normalBusDep} {busName}; next reachable bus{' '}
+                  {actualBusDep}, home ETA {homeEta}.
+                </strong>
+              </span>
             </div>
           )}
 
-          <div className="grid" style={{ margin: 0 }}>
+          <section className="travel-panel travel-exit" aria-labelledby="exit-directions-title">
+            <div className="travel-row-between travel-mb-sm">
+              <h2 id="exit-directions-title" className="travel-mb-0">Walk to your pickup point</h2>
+              <span className="travel-sim-badge">Exit &amp; bay guide</span>
+            </div>
+            <ol className="travel-exit-steps">
+              <li><span>From the train</span><strong>{destinationName}</strong></li>
+              <li><span>Follow station signs</span><strong>{exitLabel}</strong></li>
+              <li><span>Pickup · {exitWalk} min walk</span><strong>{pickupBay}</strong></li>
+            </ol>
+          </section>
+
+          <div className="travel-columns travel-columns--arrival">
             {/* Onward public bus */}
-            <div className="breakdown" style={{ marginBottom: 0 }}>
-              <div className="eyebrow">Onward public bus</div>
-              <h2 style={{ marginBottom: 6 }}>
-                {busName} · Departs <span className="tabular">{actualBusDep}</span>
-              </h2>
+            <div className="travel-panel">
+              <div className="travel-row-between travel-mb-sm">
+                <h2 className="travel-mb-0 travel-inline-icon">
+                  <Icon name="bus" size={20} />
+                  {busName} public bus
+                </h2>
+                <span className="travel-sim-badge">Estimated · Paid separately</span>
+              </div>
+              <p className="travel-departure tabular">Departs at <strong>{actualBusDep} IST</strong></p>
               <div className="breakdown-row">
-                <span>Pickup bay</span>
+                <span>Exit &amp; pickup bay</span>
                 <strong>
                   {exitLabel}, {pickupBay} ({exitWalk} min walk)
                 </strong>
               </div>
               <div className="breakdown-row">
-                <span>Bus fare (paid separately)</span>
+                <span>Estimated bus fare (paid separately)</span>
                 <strong className="tabular">₹{busFare}</strong>
               </div>
               <div className="breakdown-row">
-                <span>Ride + walk home</span>
+                <span>Ride + walk home (estimate)</span>
                 <span className="tabular">
                   {busRide} min ride + {busWalkHome} min walk
                 </span>
               </div>
-              <div className="breakdown-row total">
+              <div className="breakdown-row total travel-no-border">
                 <span>Estimated home arrival</span>
                 <span className="tabular">{homeEta}</span>
               </div>
             </div>
 
             {/* Cab handoff */}
-            <div className="breakdown" style={{ marginBottom: 0 }}>
-              <div className="eyebrow">Cab handoff (external)</div>
-              <h2 style={{ marginBottom: 6 }}>{t('arrival.openRapido')}</h2>
-              <p style={{ marginBottom: 12 }}>
+            <div className="travel-panel">
+              <div className="travel-row-between travel-mb-sm">
+                <h2 className="travel-mb-0 travel-inline-icon">
+                  <Icon name="location" size={20} />
+                  Continue by cab
+                </h2>
+                <span className="travel-sim-badge">External estimate</span>
+              </div>
+              <p className="travel-mb-sm">
                 Estimated fare <strong className="tabular">~₹{cabFare}</strong> ·{' '}
                 {cabPickupMin} min pickup + {cabDriveMin} min drive. External fare is not added to
                 your rail payment.
               </p>
 
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  flexWrap: 'wrap',
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg)',
-                  marginBottom: 12,
-                }}
-              >
+              <div className="travel-pickup-box">
                 <div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 700 }}>
-                    Copyable pickup point
-                  </div>
-                  <div style={{ fontWeight: 700 }}>{pickupPoint}</div>
+                  <div className="travel-text-muted">Pickup point</div>
+                  <strong>{pickupPoint}</strong>
                 </div>
                 <button type="button" className="btn-outline" onClick={copyPickup}>
+                  <Icon name={copied ? 'check' : 'location'} size={16} />
                   {copied ? 'Copied' : t('arrival.copyPickup')}
                 </button>
               </div>
@@ -245,37 +274,39 @@ export default function Arrival({ id, navigate }: { id: string; navigate: (to: s
                 href={cabUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="btn-outline"
-                style={{ width: '100%' }}
+                className="btn-outline travel-btn-full"
               >
-                {t('arrival.openRapido')} ↗
+                {t('arrival.openRapido')}
+                <Icon name="chevron-right" size={16} />
               </a>
-              <p style={{ fontSize: 12.5, marginTop: 8 }}>
+              <p className="travel-text-note">
                 External link only — no cab availability or ride confirmation is claimed.
               </p>
             </div>
           </div>
 
           {/* Voice text fallback */}
-          <div className="status" style={{ marginTop: 16 }} aria-live="polite">
+          <div className="status travel-mt-md" aria-live="polite">
             <strong>Voice / text guide:</strong> {lastSpoken || spokenText}
             {!ttsSupported && ' (Speech synthesis unavailable — text fallback active.)'}
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 12,
-              flexWrap: 'wrap',
-              marginTop: 20,
-            }}
-          >
-            <button type="button" className="btn" onClick={finishTrip}>
-              {t('arrival.imHome')}
-            </button>
-            <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+          <div className="travel-row-between travel-mt-lg">
+            <div className="travel-actions-row">
+              <button type="button" className="btn" onClick={finishTrip}>
+                <Icon name="check" size={18} />
+                {t('arrival.imHome')}
+              </button>
+              <button type="button" className="btn-outline" onClick={() => navigate('/services')}>
+                <Icon name="grid" size={16} />
+                Lost &amp; found / Services
+              </button>
+              <button type="button" className="btn-outline" onClick={() => navigate('/support')}>
+                <Icon name="help" size={16} />
+                Support
+              </button>
+            </div>
+            <span className="travel-text-muted">
               All operations simulated. No real messages or bookings are sent.
             </span>
           </div>

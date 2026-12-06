@@ -23,36 +23,36 @@ setTimeout(() => {
 
     const legsOf = (j) => j.legs.map((l) => l.serviceId).join('->');
 
-    let r = await req('/api/search?from=B&to=A&mode=bullet&party=1', 'GET');
+    let r = await req('/api/search?from=BSR&to=ADI&mode=bullet&party=1', 'GET');
     check('search ok', r.status === 200);
     const bullet = JSON.parse(r.body).journeys;
     check('H1 direct present', bullet.some((j) => legsOf(j) === 'H1'), JSON.stringify(bullet.map(legsOf)));
     check('infeasible H2->H1 removed', !bullet.some((j) => legsOf(j) === 'H2->H1'), JSON.stringify(bullet.map(legsOf)));
     check('journeys carry capacity', bullet.every((j) => typeof j.capacity === 'number'), JSON.stringify(bullet.map((j) => j.capacity)));
 
-    r = await req('/api/search?from=B&to=A&mode=both&party=1', 'GET');
+    r = await req('/api/search?from=BSR&to=ADI&mode=both&party=1', 'GET');
     const both = JSON.parse(r.body).journeys;
     check('H2->H3 connecting present', both.some((j) => legsOf(j) === 'H2->H3'), JSON.stringify(both.map(legsOf)));
     const h2h3 = both.find((j) => legsOf(j) === 'H2->H3');
     check('H2->H3 interchange 20 min', h2h3 && h2h3.interchange === 20, h2h3 ? String(h2h3.interchange) : '-');
     check('H2->H3 total 980', h2h3 && h2h3.fare === 980, h2h3 ? String(h2h3.fare) : '-');
 
-    const svcSeats = await req('/api/runs/H1/seats?from=B&to=A', 'GET');
+    const svcSeats = await req('/api/runs/H1/seats?from=BSR&to=ADI', 'GET');
     const avail = JSON.parse(svcSeats.body).availability;
     const allSeats = [];
-    avail.forEach((c) => c.seats.forEach((s) => { if (s.free) allSeats.push(mkSeat('H1', 0, c.coach, s.label, 'B', 'S', '08:30', '09:40')); }));
+    avail.forEach((c) => c.seats.forEach((s) => { if (s.free) allSeats.push(mkSeat('H1', 0, c.coach, s.label, 'BSR', 'SRT', '08:30', '09:40')); }));
     check('block seats available', allSeats.length > 0, String(allSeats.length));
     const c2seg0 = allSeats.filter((s) => s.coach === 'C2');
     const h = await req('/api/holds', 'POST', { journeyId: 'H1', revision: 1, ownerSession: 'blocker', seats: c2seg0 });
     check('blocker hold created', h.status === 200, h.body.slice(0, 80));
-    r = await req('/api/search?from=B&to=A&mode=bullet&party=1', 'GET');
+    r = await req('/api/search?from=BSR&to=ADI&mode=bullet&party=1', 'GET');
     const after = JSON.parse(r.body).journeys;
     const h1 = after.find((j) => legsOf(j) === 'H1');
     check('H1 capacity dropped after block', h1 && h1.capacity < 8, String(h1 && h1.capacity));
 
     const journeySeats = [
-      mkSeat('H1', 0, 'C1', '11A', 'B', 'S', '08:30', '09:40'),
-      mkSeat('H1', 1, 'C1', '11A', 'S', 'A', '09:43', '11:00'),
+      mkSeat('H1', 0, 'C1', '11A', 'BSR', 'SRT', '08:30', '09:40'),
+      mkSeat('H1', 1, 'C1', '11A', 'SRT', 'ADI', '09:43', '11:00'),
     ];
     const hold = await req('/api/holds', 'POST', { journeyId: 'H1', revision: 1, ownerSession: 'sess-c1', seats: journeySeats, idempotencyKey: 'idem-c1-1' });
     check('hold C1/11A created', hold.status === 200, hold.body.slice(0, 80));
@@ -96,16 +96,16 @@ setTimeout(() => {
     const t2j = JSON.parse(t2.body);
     check('delayMinutes persisted', t2j.delayMinutes === 5, JSON.stringify(t2j.delayMinutes));
 
-    const expHold = await req('/api/holds', 'POST', { journeyId: 'H1', revision: 1, ownerSession: 'sess-exp', seats: [mkSeat('H1', 0, 'C3', '14D', 'B', 'S', '08:30', '09:40')], ttlMinutes: 0 });
+    const expHold = await req('/api/holds', 'POST', { journeyId: 'H1', revision: 1, ownerSession: 'sess-exp', seats: [mkSeat('H1', 0, 'C3', '14D', 'BSR', 'SRT', '08:30', '09:40')], ttlMinutes: 0 });
     const expId = JSON.parse(expHold.body).holdId;
     const expB = await req('/api/bookings', 'POST', { holdId: expId, ownerSession: 'sess-exp', passengers: [{ name: 'X' }], idempotencyKey: 'bk-exp-1' });
     check('expired hold rejected', expB.status === 409, expB.body.slice(0, 80));
-    const freeAgain = await req('/api/search?from=B&to=A&mode=bullet&party=1', 'GET');
+    const freeAgain = await req('/api/search?from=BSR&to=ADI&mode=bullet&party=1', 'GET');
     const h1b = JSON.parse(freeAgain.body).journeys.find((j) => legsOf(j) === 'H1');
     check('capacity recovers after expiry', h1b && h1b.capacity === 2, String(h1b && h1b.capacity));
 
     // soft budget target ₹1,000: H1 (₹1,200) over target → exception info; H2→H3 (₹980) within budget → no exception
-    const soft = await req('/api/search?from=B&to=A&mode=bullet&party=1&budgetTarget=1000', 'GET');
+    const soft = await req('/api/search?from=BSR&to=ADI&mode=bullet&party=1&budgetTarget=1000', 'GET');
     const softJourneys = JSON.parse(soft.body).journeys;
     const h1Soft = softJourneys.find((j) => legsOf(j) === 'H1');
     const h2h3Soft = softJourneys.find((j) => legsOf(j) === 'H2->H3');
@@ -115,10 +115,37 @@ setTimeout(() => {
     check('soft target: H2→H3 within budget, no exception', h2h3Soft && !h2h3Soft.exception, h2h3Soft ? String(!!h2h3Soft.exception) : '-');
 
     // strict budget ceiling ₹1,000: H1 (₹1,200) excluded; H2→H3 (₹980) present
-    const strict = await req('/api/search?from=B&to=A&mode=bullet&party=1&budget=1000', 'GET');
+    const strict = await req('/api/search?from=BSR&to=ADI&mode=bullet&party=1&budget=1000', 'GET');
     const strictJourneys = JSON.parse(strict.body).journeys;
     check('strict ceiling: H1 excluded', !strictJourneys.find((j) => legsOf(j) === 'H1'), JSON.stringify(strictJourneys.map(legsOf)));
     check('strict ceiling: H2→H3 present', !!strictJourneys.find((j) => legsOf(j) === 'H2->H3'), JSON.stringify(strictJourneys.map(legsOf)));
+
+    // Multi-class EC + CC test
+    const ccSeatsRes = await req('/api/runs/H1/seats?from=BSR&to=ADI&class=CC', 'GET');
+    const ccSeats = JSON.parse(ccSeatsRes.body);
+    check('CC has 8 coaches C1-C8', ccSeats.formation && ccSeats.formation.length === 8 && ccSeats.formation[0] === 'C1' && ccSeats.formation[7] === 'C8');
+    check('CC has 8 rows (11..18)', ccSeats.seatLayout && ccSeats.seatLayout.rows.length === 8);
+
+    const ecSeatsRes = await req('/api/runs/H1/seats?from=BSR&to=ADI&class=EC', 'GET');
+    const ecSeats = JSON.parse(ecSeatsRes.body);
+    check('EC has 2 coaches E1-E2', ecSeats.formation && ecSeats.formation.length === 2 && ecSeats.formation[0] === 'E1' && ecSeats.formation[1] === 'E2');
+    check('EC has 5 rows & A/C/D/F letters', ecSeats.seatLayout && ecSeats.seatLayout.rows.length === 5 && ecSeats.seatLayout.letters.join(',') === 'A,C,D,F');
+
+    const invalidClassRes = await req('/api/runs/H1/seats?from=BSR&to=ADI&class=INVALID', 'GET');
+    check('invalid class returns 400', invalidClassRes.status === 400);
+
+    const ecHoldSeats = [
+      { serviceId: 'H1', segmentIndex: 0, coach: 'E1', seat: '1A', classId: 'EC', from: 'BSR', to: 'SRT', dep: '08:30', arr: '09:40' },
+      { serviceId: 'H1', segmentIndex: 1, coach: 'E1', seat: '1A', classId: 'EC', from: 'SRT', to: 'ADI', dep: '09:43', arr: '11:00' },
+    ];
+    const ecHold = await req('/api/holds', 'POST', { journeyId: 'H1', revision: 1, ownerSession: 'sess-ec', seats: ecHoldSeats, idempotencyKey: 'idem-ec-1' });
+    check('EC hold created', ecHold.status === 200, ecHold.body.slice(0, 80));
+    const ecHoldId = JSON.parse(ecHold.body).holdId;
+    const ecBook = await req('/api/bookings', 'POST', { holdId: ecHoldId, ownerSession: 'sess-ec', passengers: [{ name: 'EC Traveler' }], idempotencyKey: 'bk-ec-1' });
+    check('EC booking created', ecBook.status === 200, ecBook.body.slice(0, 80));
+    const ecTrip = JSON.parse((await req('/api/trips/' + JSON.parse(ecBook.body).bookingId, 'GET')).body);
+    check('EC booking stores classId EC', ecTrip.legs.every((l) => l.classId === 'EC'), JSON.stringify(ecTrip.legs));
+    check('EC booking computes 2x fare (2400)', ecTrip.legs.reduce((a, l) => a + l.fare, 0) === 2400, String(ecTrip.legs.reduce((a, l) => a + l.fare, 0)));
 
     console.log(fails === 0 ? '\nALL BOOKING BACKBONE TESTS PASS' : '\n' + fails + ' BOOKING BACKBONE TESTS FAILED');
     process.exit(fails === 0 ? 0 : 1);

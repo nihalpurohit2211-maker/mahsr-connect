@@ -14,6 +14,19 @@ import type {
   StationInfo,
   TripEventsResponse,
   TripSnapshot,
+  VerifyTicketResponse,
+  CalendarResponse,
+  StationExplorerResponse,
+  StationExplorerSummary,
+  StationRouteRequest,
+  StationRouteResponse,
+  AlertPreferencesResponse,
+  ShareTokenResponse,
+  AlternativesResponse,
+  ServicesCatalogResponse,
+  TripServiceRecord,
+  OfferValidationResponse,
+  SupportCase,
 } from '../types/api';
 
 export class ApiError extends Error {
@@ -64,15 +77,19 @@ export const api = {
   search: (
     params: URLSearchParams | Record<string, string | number | boolean | undefined | null>
   ) => requestJson<SearchResponse>('/api/search?' + toSearchParams(params).toString()),
-  seats: (runId: string, from: string, to: string, date?: string) =>
+  seats: (runId: string, from: string, to: string, date?: string, classId?: string) =>
     requestJson<SeatsResponse>(
-      `/api/runs/${encodeURIComponent(runId)}/seats?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${date ? `&date=${encodeURIComponent(date)}` : ''}`
+      `/api/runs/${encodeURIComponent(runId)}/seats?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${date ? `&date=${encodeURIComponent(date)}` : ''}${classId ? `&class=${encodeURIComponent(classId)}` : ''}`
     ),
   hold: (body: HoldRequest) =>
     requestJson<HoldResponse>('/api/holds', { method: 'POST', body: JSON.stringify(body) }),
   book: (body: BookingRequest) =>
     requestJson<BookingResponse>('/api/bookings', { method: 'POST', body: JSON.stringify(body) }),
   trip: (id: string) => requestJson<TripSnapshot>(`/api/trips/${encodeURIComponent(id)}`),
+  verifyTicket: (id: string, hmac?: string) =>
+    requestJson<VerifyTicketResponse>(
+      `/api/tickets/${encodeURIComponent(id)}/verify${hmac ? `?hmac=${encodeURIComponent(hmac)}` : ''}`
+    ),
   events: (id: string, after?: string) =>
     requestJson<TripEventsResponse>(
       `/api/trips/${encodeURIComponent(id)}/events${after ? '?after=' + encodeURIComponent(after) : ''}`
@@ -90,6 +107,58 @@ export const api = {
     requestJson<GuideResponse>('/api/guide', { method: 'POST', body: JSON.stringify(body) }),
   releaseExpiredHolds: () =>
     requestJson<{ released: number }>('/api/admin/release-expired-holds', { method: 'POST' }),
+  calendar: () => requestJson<CalendarResponse>('/api/calendar'),
+  stationExplorerList: () => requestJson<{ stations: StationExplorerSummary[] }>('/api/station-explorer'),
+  stationExplorer: (code: string) =>
+    requestJson<StationExplorerResponse>(`/api/station-explorer/${encodeURIComponent(code)}`),
+  stationRoute: (code: string, body: StationRouteRequest) =>
+    requestJson<StationRouteResponse>(`/api/station-explorer/${encodeURIComponent(code)}/route`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getAlertPreferences: (tripId: string) =>
+    requestJson<AlertPreferencesResponse>(`/api/trips/${encodeURIComponent(tripId)}/alerts/preferences`),
+  saveAlertPreferences: (tripId: string, body: { consent: boolean; phone?: string; eventTypes?: string[]; remove?: boolean }) =>
+    requestJson<AlertPreferencesResponse>(`/api/trips/${encodeURIComponent(tripId)}/alerts/preferences`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createShareToken: (tripId: string) =>
+    requestJson<ShareTokenResponse>(`/api/trips/${encodeURIComponent(tripId)}/share`, { method: 'POST' }),
+  revokeShareToken: (tripId: string) =>
+    requestJson<{ revoked: boolean }>(`/api/trips/${encodeURIComponent(tripId)}/share`, { method: 'DELETE' }),
+  sharedTrip: (token: string) =>
+    requestJson<any>(`/api/shared/${encodeURIComponent(token)}`),
+  tripAlternatives: (tripId: string, body?: any) =>
+    requestJson<AlternativesResponse>(`/api/trips/${encodeURIComponent(tripId)}/alternatives`, {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
+  servicesCatalog: () => requestJson<ServicesCatalogResponse>('/api/services/catalog'),
+  tripServices: (tripId: string) =>
+    requestJson<{ services: TripServiceRecord[] }>(`/api/trips/${encodeURIComponent(tripId)}/services`),
+  createTripService: (tripId: string, body: { type: string; details: any; idempotencyKey?: string }) =>
+    requestJson<TripServiceRecord>(`/api/trips/${encodeURIComponent(tripId)}/services`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateTripService: (tripId: string, serviceId: string, body: { status?: string; cancel?: boolean }) =>
+    requestJson<TripServiceRecord>(`/api/trips/${encodeURIComponent(tripId)}/services/${encodeURIComponent(serviceId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  validateOffer: (body: { code: string; fareInr?: number; farePaise?: number; bookingId?: string; apply?: boolean }) =>
+    requestJson<OfferValidationResponse>('/api/offers/validate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  supportCases: (tripId?: string) =>
+    requestJson<{ cases: SupportCase[] }>(`/api/support/cases${tripId ? `?tripId=${encodeURIComponent(tripId)}` : ''}`),
+  createSupportCase: (body: { category: string; subject: string; description: string; tripId?: string; stationCode?: string }) =>
+    requestJson<SupportCase>('/api/support/cases', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };
 
 export * from '../types/api';

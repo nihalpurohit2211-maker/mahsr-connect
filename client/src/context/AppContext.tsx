@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LANG_LABELS, translate, type Lang } from '../i18n/translations';
 import { api } from '../services/api';
+import { readStoredTheme, THEME_STORAGE_KEY, type ResolvedTheme, type ThemeMode } from '../utils/theme';
+import { clearActiveBookingId, readActiveBookingId, writeActiveBookingId } from '../utils/account';
 import type {
   DemoEventRequest,
   DemoState,
@@ -77,17 +79,62 @@ const DEMO_STATE_KEY = 'mahsr_demo_state';
 const SESSION_ID_KEY = 'mahsr_session_id';
 const LANG_KEY = 'mahsr_lang';
 const USER_KEY = 'mahsr_demo_user';
+const A11Y_KEY = 'mahsr_a11y';
+
+export interface A11yState {
+  fontScale: 'normal' | 'large' | 'xl';
+  stepFree: boolean;
+  reducedMotion: boolean;
+}
+
+function systemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function systemPrefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function loadA11yState(): A11yState {
+  try {
+    const raw = localStorage.getItem(A11Y_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        fontScale:
+          parsed?.fontScale === 'large' || parsed?.fontScale === 'xl'
+            ? parsed.fontScale
+            : 'normal',
+        stepFree: Boolean(parsed?.stepFree),
+        reducedMotion:
+          typeof parsed?.reducedMotion === 'boolean'
+            ? parsed.reducedMotion
+            : systemPrefersReducedMotion(),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    fontScale: 'normal',
+    stepFree: false,
+    reducedMotion: systemPrefersReducedMotion(),
+  };
+}
 
 export interface DemoUser {
   name: string;
   email: string;
   initials: string;
+  address?: string;
   provider: 'google-demo';
 }
 
 function loadDemoUser(): DemoUser | null {
   try {
-    const raw = sessionStorage.getItem(USER_KEY);
+    const raw = localStorage.getItem(USER_KEY) || sessionStorage.getItem(USER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed.name === 'string' && typeof parsed.email === 'string') {
@@ -188,8 +235,17 @@ export interface AppCtx {
   setLang: (l: Lang) => void;
   t: (key: string, vars?: Record<string, string | number>) => string;
   user: DemoUser | null;
-  signInDemoGoogle: (profile?: { name: string; email: string }) => DemoUser;
+  signInDemoGoogle: (profile?: { name: string; email: string; address?: string }) => DemoUser;
   signOut: () => void;
+  a11y: A11yState;
+  cycleFontScale: () => void;
+  toggleStepFree: () => void;
+  setStepFreeGlobal: (next: boolean) => void;
+  setReducedMotion: (next: boolean) => void;
+  themeMode: ThemeMode;
+  resolvedTheme: ResolvedTheme;
+  setThemeMode: (mode: ThemeMode) => void;
+  cycleTheme: () => void;
 }
 
 const Ctx = createContext<AppCtx | null>(null);
@@ -198,27 +254,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [scenario, setScenario] = useState<Scenario | null>(null);
   const [ready, setReady] = useState(false);
   const sessionId = useMemo(() => getOrCreateSessionId(), []);
-
-  const [activeTripId, setActiveTripIdState] = useState<string | null>(() => {
-    try {
-      return sessionStorage.getItem('mahsr_booking_id');
-    } catch {
-      return null;
-    }
-  });
-  const [trip, setTrip] = useState<TripSnapshot | null>(null);
-  const [tripEvents, setTripEvents] = useState<TripEvent[]>([]);
   const [user, setUser] = useState<DemoUser | null>(() => loadDemoUser());
 
-  const signInDemoGoogle = useCallback((profile?: { name: string; email: string }): DemoUser => {
+  const [activeTripId, setActiveTripIdState] = useState<string | null>(() =>
+    readActiveBookingId(loadDemoUser())
+  );
+  const [trip, setTrip] = useState<TripSnapshot | null>(null);
+  const [tripEvents, setTripEvents] = useState<TripEvent[]>([]);
+
+  const signInDemoGoogle = useCallback((profile?: { name: string; email: string; address?: string }): DemoUser => {
     const name = (profile?.name || 'Aarav Mehta').trim();
     const email = (profile?.email || 'aarav.mehta@gmail.com').trim();
+    const address = profile?.address ? profile.address.trim() : undefined;
     const parts = name.split(/\s+/).filter(Boolean);
     const initials = ((parts[0]?.[0] || 'A') + (parts[1]?.[0] || '')).toUpperCase();
-    const next: DemoUser = { name, email, initials, provider: 'google-demo' };
+    const next: DemoUser = { name, email, initials, ...(address ? { address } : {}), provider: 'google-demo' };
     setUser(next);
+    setActiveTripIdState(readActiveBookingId(next));
     try {
-      sessionStorage.setItem(USER_KEY, JSON.stringify(next));
+      localStorage.setItem(USER_KEY, JSON.stringify(next));
+      if (address) localStorage.setItem('mahsr_demo_address', address);
+      sessionStorage.removeItem(USER_KEY);
       sessionStorage.setItem('mahsr_passenger_name', name);
     } catch {
       // ignore
@@ -228,7 +284,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(() => {
     setUser(null);
+    setActiveTripIdState(readActiveBookingId(null));
     try {
+      localStorage.removeItem(USER_KEY);
       sessionStorage.removeItem(USER_KEY);
     } catch {
       // ignore
@@ -251,6 +309,91 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [lang]
   );
 
+  // Theme state (light / dark / system), persisted in localStorage.
+  const [themeMode, setThemeModeState] = useState<ThemeMode>(readStoredTheme);
+  const [systemDark, setSystemDark] = useState<boolean>(() => systemPrefersDark());
+  const resolvedTheme: ResolvedTheme =
+    themeMode === 'system' ? (systemDark ? 'dark' : 'light') : themeMode;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    setSystemDark(mq.matches);
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else mq.addListener(onChange);
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', onChange);
+      else mq.removeListener(onChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, themeMode);
+    } catch {
+      // ignore
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.theme = resolvedTheme;
+      document.documentElement.style.colorScheme = resolvedTheme;
+    }
+  }, [themeMode, resolvedTheme]);
+
+  const setThemeMode = useCallback((mode: ThemeMode) => {
+    setThemeModeState(mode);
+  }, []);
+
+  // The navbar exposes a single light/dark toggle. If Settings is set to
+  // "system", the first tap flips to the opposite of the resolved palette.
+  const cycleTheme = useCallback(() => {
+    setThemeModeState((prev) =>
+      prev === 'light' ? 'dark' : prev === 'dark' ? 'light' : resolvedTheme === 'dark' ? 'light' : 'dark'
+    );
+  }, [resolvedTheme]);
+
+  // Accessibility state (persisted in localStorage + applied to <html>)
+  const [a11y, setA11y] = useState<A11yState>(() => loadA11yState());
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(A11Y_KEY, JSON.stringify(a11y));
+    } catch {
+      // ignore
+    }
+    if (typeof document !== 'undefined') {
+      const root = document.documentElement;
+      root.classList.toggle('reduce-motion', a11y.reducedMotion);
+      root.classList.remove('font-large', 'font-xl');
+      if (a11y.fontScale === 'large') root.classList.add('font-large');
+      if (a11y.fontScale === 'xl') root.classList.add('font-xl');
+    }
+  }, [a11y]);
+
+  const cycleFontScale = useCallback(() => {
+    setA11y((prev) => ({
+      ...prev,
+      fontScale:
+        prev.fontScale === 'normal'
+          ? 'large'
+          : prev.fontScale === 'large'
+          ? 'xl'
+          : 'normal',
+    }));
+  }, []);
+
+  const toggleStepFree = useCallback(() => {
+    setA11y((prev) => ({ ...prev, stepFree: !prev.stepFree }));
+  }, []);
+
+  const setStepFreeGlobal = useCallback((next: boolean) => {
+    setA11y((prev) => ({ ...prev, stepFree: next }));
+  }, []);
+
+  const setReducedMotion = useCallback((next: boolean) => {
+    setA11y((prev) => ({ ...prev, reducedMotion: next }));
+  }, []);
+
   // TTS state
   const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
   const [speaking, setSpeaking] = useState(false);
@@ -269,15 +412,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const setActiveTripId = useCallback((id: string | null) => {
-    setActiveTripIdState(id);
-    try {
-      if (id) sessionStorage.setItem('mahsr_booking_id', id);
-      else sessionStorage.removeItem('mahsr_booking_id');
-    } catch {
-      // ignore
-    }
-  }, []);
+  const setActiveTripId = useCallback(
+    (id: string | null) => {
+      setActiveTripIdState(id);
+      writeActiveBookingId(user, id);
+    },
+    [user]
+  );
 
   const setClock = useCallback(
     (clock: string) => {
@@ -315,7 +456,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (id: string): Promise<TripSnapshot> => {
       const t = await api.trip(id);
       setTrip(t);
-      setActiveTripIdState(t.tripId || id);
+      setActiveTripId(t.tripId || id);
       persistDemoState((prev) => ({
         ...prev,
         platform: typeof t.platform === 'number' ? t.platform : prev.platform,
@@ -329,7 +470,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       refreshEvents(id).catch(() => {});
       return t;
     },
-    [persistDemoState, refreshEvents]
+    [persistDemoState, refreshEvents, setActiveTripId]
   );
 
   const dispatchDemoEvent = useCallback(
@@ -497,7 +638,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // ignore server reset errors so local reset still proceeds
     }
     try {
-      sessionStorage.removeItem('mahsr_booking_id');
+      clearActiveBookingId(user);
       sessionStorage.removeItem('mahsr_stage');
       sessionStorage.removeItem(DEMO_STATE_KEY);
     } catch {
@@ -517,7 +658,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       seenEventIds: [],
     });
     window.location.href = '/';
-  }, [scenario]);
+  }, [scenario, user]);
 
   const stopSpeaking = useCallback(() => {
     if (ttsSupported) {
@@ -616,6 +757,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         user,
         signInDemoGoogle,
         signOut,
+        a11y,
+        cycleFontScale,
+        toggleStepFree,
+        setStepFreeGlobal,
+        setReducedMotion,
+        themeMode,
+        resolvedTheme,
+        setThemeMode,
+        cycleTheme,
       }}
     >
       {children}

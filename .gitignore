@@ -9,3 +9,12 @@ server.pid
 .DS_Store
 coverage/
 .turbo/
+
+hold-test.json
+.opencode/worktrees/
+.opencode/evidence/tmp/
+
+evidence/baseline/
+evidence/ui/
+evidence/audit/*.png
+evidence/audit/*.jpg
