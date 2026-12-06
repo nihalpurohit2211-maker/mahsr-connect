@@ -248,16 +248,31 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
   const stationTimeline = ob?.stationTimeline || [];
   const exitLabel = scenario?.arrival?.exit || 'Exit 2';
   const pickupBay = scenario?.arrival?.pickup || 'Bay B';
+  const destName = STOPS[lastLeg?.toStation || 'ADI'] || 'Ahmedabad';
+  const jmNextStation = ob?.nextStop || nextStopName;
+  const jmNextEta = (delayMinutes > 0 ? ob?.delayedEta : ob?.eta) || nextStopEta;
+  const jmCurrentLocation =
+    ob?.section ||
+    (beforeTransfer
+      ? `${STOPS[origin || 'BSR'] || origin || 'Boisar'} – ${nextStopName}`
+      : directViaSurat && !beforeSurat
+      ? `Surat – ${destName}`
+      : `${STOPS[origin || 'BSR'] || origin || 'Boisar'} – ${nextStopName}`);
 
   return (
     <div className="travel-page">
       <section className="travel-section" aria-label="Onboard journey status">
         <div className="travel-sign">
           <div>
-            <span className="travel-sim-badge travel-mb-sm">
-              <Icon name="train" size={14} />
-              Simulated live telemetry · {clock} IST
-            </span>
+            <div className="travel-cluster travel-mb-sm">
+              <span className="travel-sim-badge">
+                <Icon name="train" size={14} />
+                Journey Mode · Live
+              </span>
+              <span className="travel-sim-badge">
+                Simulated live telemetry · {clock} IST
+              </span>
+            </div>
             <h1>
               {approaching
                 ? `Approaching ${STOPS[finalStop] || 'Ahmedabad'}`
@@ -311,6 +326,30 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
         </div>
 
         <div className="travel-body">
+          <section className="travel-panel" aria-label="Journey Mode summary">
+            <div className="travel-row-between travel-mb-sm">
+              <h2 className="travel-mb-0">Journey Mode · Live</h2>
+              <span className="travel-sim-badge">
+                <Icon name="train" size={14} />
+                Train {activeLeg?.serviceId || 'H1'} · {delayMinutes > 0 ? `+${delayMinutes} min` : 'On schedule'}
+              </span>
+            </div>
+            <div className="breakdown travel-mb-0">
+              <div className="breakdown-row">
+                <span>Current Location → Next Station → ETA</span>
+                <strong className="tabular">
+                  {jmCurrentLocation} → {jmNextStation} → {jmNextEta} IST
+                </strong>
+              </div>
+              <div className="breakdown-row travel-no-border">
+                <span>Destination · Coach · Seat</span>
+                <strong className="tabular">
+                  {destName} · Coach {activeLeg?.coach || 'C2'} · Seat {activeLeg?.seat || '12A'}
+                </strong>
+              </div>
+            </div>
+          </section>
+
           {approaching && (
             <div className="call travel-mt-0" role="status">
               <span className="travel-inline-icon">
