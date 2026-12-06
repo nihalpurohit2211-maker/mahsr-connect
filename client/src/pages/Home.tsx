@@ -1,11 +1,58 @@
 import Hero from '../components/Hero';
-import Icon from '../components/Icon';
+import Icon, { type IconName } from '../components/Icon';
 import { useApp } from '../context/AppContext';
 import { getHistory } from '../utils/history';
 import { appendA11yQueryParams, loadAccessibilityProfile } from '../utils/a11yProfile';
 
+interface UtilityTile {
+  label: string;
+  subtitle: string;
+  to: string;
+  icon: IconName;
+}
+
+const UTILITY_TILES: UtilityTile[] = [
+  {
+    label: 'Live Status',
+    subtitle: 'Track active trip & platform',
+    to: '/trip',
+    icon: 'clock',
+  },
+  {
+    label: 'Station Explorer',
+    subtitle: 'Floor plans, lifts & exits',
+    to: '/stations/BSR',
+    icon: 'location',
+  },
+  {
+    label: 'Services & Meals',
+    subtitle: 'Onboard meals & transfers',
+    to: '/services',
+    icon: 'grid',
+  },
+  {
+    label: 'Accessible Travel',
+    subtitle: 'Step-free, contrast & care',
+    to: '/settings',
+    icon: 'accessibility',
+  },
+  {
+    label: 'Travel Updates',
+    subtitle: 'Platform & delay alerts',
+    to: '/notifications',
+    icon: 'bell',
+  },
+  {
+    label: 'Help & 139',
+    subtitle: 'Support, FAQ & RailMadad',
+    to: '/support',
+    icon: 'help',
+  },
+];
+
 const POPULAR_ROUTES = [
   { from: 'BSR', to: 'ADI', label: 'Boisar to Ahmedabad', note: 'Direct bullet or via Surat' },
+  { from: 'M', to: 'ADI', label: 'Mumbai BKC to Ahmedabad', note: 'High-speed corridor trunk' },
   { from: 'SRT', to: 'ADI', label: 'Surat to Ahmedabad', note: 'Frequent corridor service' },
   { from: 'BSR', to: 'SRT', label: 'Boisar to Surat', note: 'Short intercity hop' },
 ];
@@ -18,9 +65,10 @@ const FEATURED_STATIONS = [
 ];
 
 export default function Home({ navigate }: { navigate: (to: string) => void }) {
-  const { user, scenario, a11y } = useApp();
+  const { user, scenario, a11y, activeTripId } = useApp();
   const history = getHistory(user);
   const latest = history[0];
+  const recentTripId = activeTripId || latest?.tripId || null;
   const defaultDate = scenario?.date || '2027-01-29';
 
   const openQuickRoute = (from: string, to: string) => {
@@ -43,75 +91,70 @@ export default function Home({ navigate }: { navigate: (to: string) => void }) {
     <div className="home-page">
       <Hero navigate={navigate} />
 
-      <section className="home-quick-strip" aria-label="Quick passenger tools">
-        <button
-          type="button"
-          className="home-quick-card"
-          onClick={() => navigate(latest ? `/trip/${latest.tripId}` : '/trip')}
-        >
-          <Icon name="clock" size={20} />
-          <span>
-            <strong>Live Status</strong>
-            <small>{latest ? `Track ${latest.fromName} → ${latest.toName}` : 'Check active trip & platform'}</small>
-          </span>
-          <Icon name="chevron-right" size={18} className="home-quick-arrow" />
-        </button>
-
-        <button type="button" className="home-quick-card" onClick={() => navigate('/stations')}>
-          <Icon name="location" size={20} />
-          <span>
-            <strong>Station Explorer</strong>
-            <small>Floor plans, lifts & exits</small>
-          </span>
-          <Icon name="chevron-right" size={18} className="home-quick-arrow" />
-        </button>
-
-        <button type="button" className="home-quick-card" onClick={() => navigate('/settings')}>
-          <Icon name="accessibility" size={20} />
-          <span>
-            <strong>Accessible Travel</strong>
-            <small>Step-free, contrast & assistance</small>
-          </span>
-          <Icon name="chevron-right" size={18} className="home-quick-arrow" />
-        </button>
-
-        <button type="button" className="home-quick-card" onClick={() => navigate('/notifications')}>
-          <Icon name="bell" size={20} />
-          <span>
-            <strong>Travel Updates</strong>
-            <small>Platform changes & delay alerts</small>
-          </span>
-          <Icon name="chevron-right" size={18} className="home-quick-arrow" />
-        </button>
+      {/* Do More With MAHSR Connect Utility Strip */}
+      <section className="home-utility-section" aria-labelledby="home-utility-title">
+        <div className="home-section-head">
+          <h2 id="home-utility-title">Do More With MAHSR Connect</h2>
+        </div>
+        <div className="home-utility-grid">
+          {UTILITY_TILES.map((tile) => (
+            <button
+              key={tile.label}
+              type="button"
+              className="home-utility-tile"
+              onClick={() => navigate(tile.to)}
+            >
+              <span className="home-utility-icon">
+                <Icon name={tile.icon} size={20} />
+              </span>
+              <span className="home-utility-copy">
+                <strong>{tile.label}</strong>
+                <small>{tile.subtitle}</small>
+              </span>
+            </button>
+          ))}
+        </div>
       </section>
 
-      {latest && (
+      {/* Recent Journey (shown when activeTripId or recent history exists) */}
+      {recentTripId && (
         <section className="home-recent" aria-labelledby="home-recent-title">
           <div className="home-recent-copy">
-            <span className="home-section-label">Recent trip</span>
+            <span className="home-section-label">Recent journey</span>
             <h2 id="home-recent-title">
-              {latest.fromName} → {latest.toName}
+              {latest ? `${latest.fromName} → ${latest.toName}` : `Active trip ${recentTripId}`}
             </h2>
             <p>
-              {latest.date} · {latest.dep || '—'} departure · {latest.status}
+              {latest
+                ? `${latest.date} · ${latest.dep || '—'} departure · ${latest.status}`
+                : 'Resume your active corridor booking, live platform updates, and boarding pass.'}
             </p>
           </div>
           <div className="home-recent-actions">
-            <button type="button" className="btn" onClick={() => navigate(`/trip/${latest.tripId}`)}>
+            <button
+              type="button"
+              className="btn home-recent-primary"
+              onClick={() => navigate(`/trip/${recentTripId}`)}
+            >
               Open trip
             </button>
-            <button type="button" className="btn-outline" onClick={() => navigate('/history')}>
+            <button
+              type="button"
+              className="btn-outline home-recent-secondary"
+              onClick={() => navigate('/history')}
+            >
               My Trips
             </button>
           </div>
         </section>
       )}
 
+      {/* Popular Corridor Routes & Station Explorer */}
       <section className="home-explorer" aria-labelledby="home-explorer-title">
         <div className="home-explorer-col">
           <div className="home-section-head">
-            <h2 id="home-explorer-title">Corridor quick search</h2>
-            <button type="button" className="btn-ghost" onClick={() => navigate('/search')}>
+            <h2 id="home-explorer-title">Popular corridor routes</h2>
+            <button type="button" className="btn-ghost home-section-more" onClick={() => navigate('/search')}>
               Full search
             </button>
           </div>
@@ -137,7 +180,7 @@ export default function Home({ navigate }: { navigate: (to: string) => void }) {
         <div className="home-explorer-col">
           <div className="home-section-head">
             <h2>Station explorer</h2>
-            <button type="button" className="btn-ghost" onClick={() => navigate('/stations')}>
+            <button type="button" className="btn-ghost home-section-more" onClick={() => navigate('/stations')}>
               All stations
             </button>
           </div>
