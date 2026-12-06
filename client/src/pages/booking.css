@@ -34,9 +34,9 @@
 .booking-panel {
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius, 8px);
   background: var(--panel, #fff);
-  color: var(--text, var(--brand-navy));
+  color: var(--text, var(--navy));
 }
 
 .booking-panel.booking-panel-stack {
@@ -80,8 +80,8 @@
 
 .booking-summary-banner {
   padding: 20px 24px;
-  border-radius: 15px 15px 0 0;
-  background: var(--brand-navy);
+  border-radius: var(--radius, 8px) var(--radius, 8px) 0 0;
+  background: var(--navy, #10243B);
   color: #fff;
 }
 
@@ -304,8 +304,8 @@
   position: relative;
   margin: 0;
   overflow: hidden;
-  border-radius: 12px;
-  background: var(--brand-navy);
+  border-radius: var(--radius, 8px);
+  background: var(--navy, #10243B);
 }
 
 .coach-picker-art img {
@@ -323,10 +323,11 @@
   display: grid;
   gap: 1px;
   padding: 7px 11px;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.94);
-  color: var(--brand-navy);
-  box-shadow: 0 8px 22px -12px rgba(16, 35, 63, 0.75);
+  border-radius: var(--radius-md, 6px);
+  background: var(--panel, #fff);
+  color: var(--text, var(--navy));
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
 }
 
 .coach-picker-chip-label {
@@ -354,7 +355,7 @@
   min-width: 0;
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius, 8px);
   background: var(--bg);
 }
 
@@ -390,12 +391,8 @@
   min-height: 58px;
   padding: 6px 2px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px 12px 6px 6px;
+  border-radius: var(--radius, 8px) var(--radius, 8px) var(--radius-sm, 4px) var(--radius-sm, 4px);
   background: var(--panel, #fff);
-  background-image: linear-gradient(var(--brand-blue-soft), var(--brand-blue-soft));
-  background-repeat: no-repeat;
-  background-position: 8px 22px;
-  background-size: calc(100% - 16px) 9px;
   color: var(--text);
   font: inherit;
   cursor: pointer;
@@ -408,9 +405,9 @@
   right: 10px;
   bottom: 3px;
   left: 10px;
-  height: 4px;
-  border-radius: 999px;
-  background: repeating-linear-gradient(90deg, var(--border-strong) 0 5px, transparent 5px 9px);
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border-strong);
   content: "";
   opacity: 0.55;
 }
@@ -440,7 +437,7 @@
 
 .coach-car.is-full:not(.is-active) {
   color: var(--text-muted);
-  background-image: linear-gradient(var(--border), var(--border));
+  background: var(--bg-soft, var(--bg));
   opacity: 0.75;
   cursor: not-allowed;
 }
@@ -547,7 +544,7 @@
   margin: 0 auto;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius, 8px);
   background: var(--bg);
 }
 
@@ -769,7 +766,7 @@
 .booking-ticket-status {
   display: inline-block;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-sm, 4px);
   background: var(--brand-blue-soft);
   color: var(--brand-blue);
   font-size: .75rem;
@@ -1134,15 +1131,15 @@
   align-items: center;
   gap: 8px;
   margin: 0 0 12px;
-  padding: 8px 13px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--brand-blue) 32%, var(--border));
+  padding: 8px 12px;
+  border-radius: var(--radius-md, 6px);
+  border: 1px solid var(--border-strong);
   background: var(--brand-blue-soft);
   color: var(--brand-blue-dark, var(--brand-blue));
   font-size: 13px;
   font-weight: 600;
-  box-shadow: 0 12px 26px -16px rgba(25, 85, 187, 0.7);
-  animation: seatToastIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  box-shadow: var(--shadow);
+  animation: seatToastIn 0.28s ease both;
 }
 
 .seat-toast.is-remove {
@@ -1176,7 +1173,454 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .seat-toast {
+  .seat-toast,
+  .booking-choice,
+  .coach-car,
+  .booking-seat {
     animation: none;
+    transition: none;
+    transform: none;
+  }
+}
+
+/* ---------- Hold timer, accessibility, offers, insurance & consent ---------- */
+.booking-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.booking-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 0.875rem;
+}
+
+.booking-timer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.booking-timer.is-urgent {
+  border-color: var(--warning);
+  background: var(--brand-amber-soft);
+  color: var(--warning);
+}
+
+.booking-timer.is-expired {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.booking-soldout-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.booking-soldout-box p {
+  margin: 4px 0 0;
+  font-size: 0.875rem;
+}
+
+.booking-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.booking-a11y-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--action);
+  border-radius: var(--radius-md, 6px);
+  background: var(--brand-blue-soft);
+  color: var(--text);
+}
+
+.booking-a11y-callout-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 220px;
+}
+
+.booking-a11y-callout-copy svg {
+  flex: none;
+  color: var(--action);
+  margin-top: 2px;
+}
+
+.booking-a11y-callout-copy p {
+  margin: 2px 0 0;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
+.booking-seat-key.is-accessible,
+.booking-seat.is-accessible:not([aria-pressed="true"]) {
+  border-color: var(--positive);
+  box-shadow: inset 0 0 0 1px var(--positive);
+}
+
+.booking-icon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.booking-offer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.booking-offer-row .field {
+  margin: 0;
+}
+
+.booking-offer-row .btn-outline {
+  min-height: 44px;
+}
+
+.booking-offer-applied {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  border-color: var(--positive);
+  background: var(--positive-soft);
+  color: var(--positive);
+}
+
+.booking-insurance-box {
+  display: grid;
+  gap: 10px;
+}
+
+.booking-insurance-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+  background: var(--bg);
+  font-size: 0.875rem;
+}
+
+.booking-insurance-lists ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--text-muted);
+}
+
+.booking-insurance-lists li + li {
+  margin-top: 4px;
+}
+
+.booking-discount {
+  color: var(--positive) !important;
+}
+
+.booking-external-est {
+  color: var(--text-muted) !important;
+}
+
+.booking-pay-states {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.booking-pay-step {
+  padding: 6px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.booking-pay-step.is-current {
+  border-color: var(--action);
+  background: var(--brand-blue-soft);
+  color: var(--action);
+  font-weight: 700;
+}
+
+.booking-consent-box {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+  background: var(--bg);
+}
+
+/* ---------- Ticket page ---------- */
+.ticket-watermark {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px dashed var(--warning);
+  border-radius: var(--radius-md, 6px);
+  background: var(--brand-amber-soft);
+  color: var(--warning);
+  font-size: 0.875rem;
+}
+
+.ticket-offline-banner {
+  margin-bottom: 14px;
+}
+
+.ticket-header-card {
+  margin-bottom: 16px;
+}
+
+.ticket-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ticket-title {
+  margin: 0 0 4px;
+  font-size: clamp(22px, 3vw, 28px);
+}
+
+.ticket-subtitle {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.ticket-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border: 1px solid var(--positive);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--positive-soft);
+  color: var(--positive);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.ticket-class-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--brand-blue-soft);
+  color: var(--action);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.ticket-class-badge.is-ec {
+  border-color: var(--warning);
+  background: var(--brand-amber-soft);
+  color: var(--warning);
+}
+
+.ticket-actions-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.ticket-secondary-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 8px;
+}
+
+.ticket-secondary-actions .btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+}
+
+.ticket-qr-panel {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.ticket-qr-caption {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.ticket-qr-img {
+  display: block;
+  width: min(220px, 100%);
+  aspect-ratio: 1 / 1;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+  background: #fff;
+  padding: 6px;
+}
+
+.ticket-ref-label {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.ticket-ref-value {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.ticket-verify-stack {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.ticket-verify-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 4px);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.ticket-verify-badge.is-valid {
+  border: 1px solid var(--positive);
+  background: var(--positive-soft);
+  color: var(--positive);
+}
+
+.ticket-verify-badge.is-invalid {
+  border: 1px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* ---------- Dark theme overrides ---------- */
+html[data-theme='dark'] .booking-summary-banner {
+  background: #08121E;
+  border-bottom: 1px solid var(--border);
+}
+
+html[data-theme='dark'] .booking-total strong,
+html[data-theme='dark'] .booking-route strong,
+html[data-theme='dark'] .booking-ticket-code figcaption strong {
+  color: var(--text);
+}
+
+html[data-theme='dark'] .booking-seat {
+  border-color: var(--border-strong);
+  background: var(--bg-soft);
+  color: var(--text);
+}
+
+html[data-theme='dark'] .booking-seat-key {
+  border-color: var(--border-strong);
+  background: var(--bg-soft);
+}
+
+html[data-theme='dark'] .booking-seat-key.is-selected,
+html[data-theme='dark'] .booking-seat[aria-pressed="true"] {
+  background: var(--warning);
+  color: #0B1623;
+  border-color: var(--warning);
+}
+
+html[data-theme='dark'] .booking-seat-key.is-taken,
+html[data-theme='dark'] .booking-seat.is-taken {
+  background: #1B2A3C;
+  color: var(--text-muted);
+  border-color: var(--border);
+}
+
+html[data-theme='dark'] .coach-car.is-active {
+  background-color: var(--action);
+  border-color: var(--action);
+  color: #0B1623;
+}
+
+html[data-theme='dark'] .coach-car.is-active .coach-car-count,
+html[data-theme='dark'] .coach-car.is-active .coach-car-picked {
+  color: #0B1623;
+}
+
+/* ---------- Print layout for Ticket ---------- */
+@media print {
+  .no-print,
+  header.header,
+  .left-rail,
+  nav,
+  footer {
+    display: none !important;
+  }
+
+  .booking-page,
+  .ticket-page {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .booking-grid.ticket-grid {
+    grid-template-columns: 1.5fr 1fr !important;
+    gap: 16px !important;
+  }
+
+  .booking-panel,
+  .ticket-watermark {
+    break-inside: avoid;
+    box-shadow: none !important;
   }
 }

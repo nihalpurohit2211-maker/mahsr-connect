@@ -22,16 +22,17 @@ export interface TicketPdfOptions {
 
 type RGB = [number, number, number];
 
-const NAVY: RGB = [19, 39, 68];
-const BLUE: RGB = [25, 85, 187];
-const TEAL: RGB = [13, 128, 122];
-const MUTED: RGB = [91, 107, 130];
-const BORDER: RGB = [211, 221, 235];
-const SOFT: RGB = [244, 247, 251];
+const NAVY: RGB = [16, 36, 59];
+const BLUE: RGB = [7, 86, 201];
+const POSITIVE: RGB = [22, 118, 75];
+const MUTED: RGB = [83, 101, 123];
+const BORDER: RGB = [216, 224, 232];
+const SOFT: RGB = [245, 247, 250];
 const WHITE: RGB = [255, 255, 255];
-const PALE_BLUE: RGB = [176, 197, 228];
-const AMBER_DARK: RGB = [143, 98, 12];
-const AMBER_SOFT: RGB = [255, 246, 222];
+const PALE_BLUE: RGB = [196, 214, 238];
+const AMBER_DARK: RGB = [168, 93, 18];
+const AMBER_SOFT: RGB = [253, 243, 231];
+const WATERMARK: RGB = [224, 230, 238];
 
 function money(value: number): string {
   const amount = Math.round(Number.isFinite(value) ? value : 0);
@@ -93,7 +94,17 @@ export function createTicketPdf({
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(...PALE_BLUE);
-    doc.text('SIMULATED RAIL PASS', pageW - margin, 21, { align: 'right' });
+    doc.text('SIMULATED DEMO TICKET', pageW - margin, 21, { align: 'right' });
+  };
+
+  const drawWatermark = () => {
+    doc.setTextColor(...WATERMARK);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(26);
+    doc.text('SIMULATED DEMO TICKET', pageW / 2, pageH * 0.54, {
+      align: 'center',
+      angle: 32,
+    });
   };
 
   const drawContinuationHeader = () => {
@@ -128,12 +139,13 @@ export function createTicketPdf({
     return Math.max(1, lines.length) * 5;
   };
 
+  drawWatermark();
   drawPageHeader();
 
-  // Status pill + travel date.
+  // Status badge + travel date.
   let y = 43;
-  doc.setFillColor(...TEAL);
-  doc.roundedRect(margin, y - 6, 36, 6, 3, 3, 'F');
+  doc.setFillColor(...POSITIVE);
+  doc.roundedRect(margin, y - 6, 36, 6, 1.2, 1.2, 'F');
   doc.setTextColor(...WHITE);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7);
@@ -149,7 +161,7 @@ export function createTicketPdf({
   doc.setFillColor(...SOFT);
   doc.setDrawColor(...BORDER);
   doc.setLineWidth(0.3);
-  doc.roundedRect(margin, y, contentW, routeH, 3, 3, 'FD');
+  doc.roundedRect(margin, y, contentW, routeH, 1.8, 1.8, 'FD');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(6.8);
@@ -196,7 +208,7 @@ export function createTicketPdf({
   doc.setFillColor(...WHITE);
   doc.setDrawColor(...BORDER);
   doc.setLineWidth(0.3);
-  doc.roundedRect(margin, y, contentW, infoH, 3, 3, 'FD');
+  doc.roundedRect(margin, y, contentW, infoH, 1.8, 1.8, 'FD');
   doc.setDrawColor(...BORDER);
   doc.setLineWidth(0.25);
   doc.line(margin + contentW / 2, y + 4, margin + contentW / 2, y + infoH - 4);
@@ -320,7 +332,7 @@ export function createTicketPdf({
   doc.setFillColor(...SOFT);
   doc.setDrawColor(...BORDER);
   doc.setLineWidth(0.3);
-  doc.roundedRect(margin, y, contentW, qrPanelH, 3, 3, 'FD');
+  doc.roundedRect(margin, y, contentW, qrPanelH, 1.8, 1.8, 'FD');
 
   const qrSize = 36;
   const qrX = pageW - margin - 7 - qrSize;
@@ -373,7 +385,7 @@ export function createTicketPdf({
   doc.setFontSize(7.6);
   doc.setTextColor(...AMBER_DARK);
   doc.text(
-    'Demo mode: simulated rail pass for demonstration only. No real payment or reservation has been made.',
+    'SIMULATED DEMO TICKET: Not valid for real travel. No real payment or reservation has been made.',
     margin + 4,
     y + 6.8
   );

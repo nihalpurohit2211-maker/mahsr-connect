@@ -1,5 +1,5 @@
-import "./booking.css";
-import { useState, useEffect, useMemo, useRef } from 'react';
+import './booking.css';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import CoachPicker from '../components/CoachPicker';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
@@ -30,6 +30,8 @@ interface NormalizedLeg {
   fare?: number;
 }
 
+const HOLD_TTL_MS = 10 * 60 * 1000;
+
 const STATION_NAMES: Record<string, string> = {
   M: 'Mumbai BKC',
   THN: 'Thane',
@@ -57,29 +59,69 @@ function fmtFare(n: number): string {
   }).format(n);
 }
 
+function fmtCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 function seatParts(label: string): { coach: string; row: string; letter: string } | null {
   const m = /^([A-Z]\d+)\/(\d+)([A-Z])$/.exec(String(label));
   return m ? { coach: m[1], row: m[2], letter: m[3] } : null;
 }
 
-function suggestBlock(availability: CoachAvailability[], count: number): string[] | null {
+function isNearDoorAisle(
+  row: number,
+  letter: string,
+  rows: number[],
+  windowLetters: string[]
+): boolean {
+  if (rows.length === 0) return false;
+  const isEndRow = row === rows[0] || row === rows[rows.length - 1];
+  const isAisle = !windowLetters.includes(letter);
+  return isEndRow && isAisle;
+}
+
+function suggestBlock(
+  availability: CoachAvailability[],
+  count: number,
+  preferNearDoor = false,
+  rows: number[] = [],
+  windowLetters: string[] = []
+): string[] | null {
   if (count <= 1 || !Array.isArray(availability)) return null;
+  const endRows = rows.length ? new Set([rows[0], rows[rows.length - 1]]) : new Set<number>();
+
   for (const coach of availability) {
     const coachSeats = Array.isArray(coach?.seats) ? coach.seats : [];
     const byRow: Record<number, SeatInfo[]> = {};
     for (const s of coachSeats) {
       (byRow[s.row] = byRow[s.row] || []).push(s);
     }
-    for (const row of Object.keys(byRow)
+    const orderedRows = Object.keys(byRow)
       .map(Number)
-      .sort((a, b) => a - b)) {
+      .sort((a, b) => {
+        if (preferNearDoor) {
+          const aEnd = endRows.has(a) ? 0 : 1;
+          const bEnd = endRows.has(b) ? 0 : 1;
+          if (aEnd !== bEnd) return aEnd - bEnd;
+        }
+        return a - b;
+      });
+
+    for (const row of orderedRows) {
       const seats = byRow[row];
       let run = 0;
       for (let i = 0; i < seats.length; i++) {
         if (seats[i].free) {
           run++;
           if (run === count) {
-            return seats.slice(i - count + 1, i + 1).map((s) => `${coach.coach}/${s.label}`);
+            const slice = seats.slice(i - count + 1, i + 1);
+            if (preferNearDoor && endRows.has(row) && !slice.some((s) => !windowLetters.includes(s.letter))) {
+              continue;
+            }
+            return slice.map((s) => `${coach.coach}/${s.label}`);
           }
         } else {
           run = 0;
@@ -90,8 +132,83 @@ function suggestBlock(availability: CoachAvailability[], count: number): string[
   return null;
 }
 
+function suggestAccessibleSeats(
+  availability: CoachAvailability[],
+  rows: number[],
+  windowLetters: string[],
+  count: number
+): string[] | null {
+  if (!Array.isArray(availability) || availability.length === 0) return null;
+  const nearDoor: string[] = [];
+  const otherAisle: string[] = [];
+
+  for (const coach of availability) {
+    for (const s of coach.seats || []) {
+      if (!s.free) continue;
+      const full = `${coach.coach}/${s.label}`;
+      if (isNearDoorAisle(s.row, s.letter, rows, windowLetters)) {
+        nearDoor.push(full);
+      } else if (!windowLetters.includes(s.letter)) {
+        otherAisle.push(full);
+      }
+    }
+  }
+
+  const combined = [...nearDoor, ...otherAisle];
+  if (combined.length < count) return null;
+  return combined.slice(0, count);
+}
+
+function CheckSvg() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 6L9 17l-5-5" />
+    </svg>
+  );
+}
+
+function UndoSvg() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 7v6h6" />
+      <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
+    </svg>
+  );
+}
+
+function ClockSvg() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" />
+      <polyline points="12 6 12 12 16 14" />
+    </svg>
+  );
+}
+
+function RefreshSvg() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+      <path d="M16 16h5v5" />
+    </svg>
+  );
+}
+
+function AccessibilitySvg() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="4.5" r="2" />
+      <path d="M6 8.5h12" />
+      <path d="M12 8.5v5.5" />
+      <path d="M9 20l3-6 3 6" />
+    </svg>
+  );
+}
+
 export default function SeatSelection({ navigate }: { navigate: (to: string) => void }) {
-  const { scenario } = useApp();
+  const { scenario, a11y } = useApp();
 
   const rawJourney = sessionStorage.getItem('mahsr_selected_journey');
   const party = Math.max(1, parseInt(sessionStorage.getItem('mahsr_party') || '1', 10) || 1);
@@ -186,105 +303,157 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
   const [activeCoachByLeg, setActiveCoachByLeg] = useState<Record<number, string>>({});
   const [conflictNotice, setConflictNotice] = useState('');
   const [busy, setBusy] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [changingClass, setChangingClass] = useState(false);
   const [classError, setClassError] = useState('');
 
+  const [holdExpiresAt, setHoldExpiresAt] = useState<number | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('mahsr_hold_expires_at');
+      if (raw) {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > Date.now()) return n;
+      }
+    } catch {}
+    return null;
+  });
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
   useEffect(() => {
-    let cancelled = false;
-    setBusy(true);
-    setError('');
+    if (!holdExpiresAt) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [holdExpiresAt]);
 
-    Promise.all(
-      legs.map((leg, idx) =>
-        api.seats(leg.serviceId, leg.from, leg.to, date, classByLeg[idx] || defaultClassId)
+  const loadAllLegSeats = useCallback(
+    (isRefresh = false) => {
+      if (isRefresh) setRefreshing(true);
+      else setBusy(true);
+      setError('');
+
+      let redirectedConflict = '';
+      try {
+        redirectedConflict = sessionStorage.getItem('mahsr_seat_conflict') || '';
+        if (redirectedConflict) sessionStorage.removeItem('mahsr_seat_conflict');
+      } catch {}
+
+      return Promise.all(
+        legs.map((leg, idx) =>
+          api.seats(leg.serviceId, leg.from, leg.to, date, classByLeg[idx] || defaultClassId)
+        )
       )
-    )
-      .then((responses) => {
-        if (cancelled) return;
-        const nextSeatsByLeg: Record<number, SeatsResponse> = {};
-        const nextSelected: Record<number, string[]> = {};
-        const nextCoach: Record<number, string> = {};
-        const droppedSeats: string[] = [];
+        .then((responses) => {
+          const nextSeatsByLeg: Record<number, SeatsResponse> = {};
+          const nextSelected: Record<number, string[]> = {};
+          const nextCoach: Record<number, string> = {};
+          const droppedSeats: string[] = [];
 
-        let savedSeats: StoredSeatSelection[] = [];
-        try {
-          const rawSaved = sessionStorage.getItem('mahsr_seats');
-          if (rawSaved) savedSeats = JSON.parse(rawSaved);
-        } catch {
-          savedSeats = [];
-        }
-
-        const defaultSeat = scenario?.defaultSeat || 'C2/12A';
-
-        responses.forEach((res, idx) => {
-          nextSeatsByLeg[idx] = res;
-          const leg = legs[idx];
-          const legClass = res.classId || classByLeg[idx] || defaultClassId;
-          const freeSet = new Set<string>();
-          for (const coach of res.availability || []) {
-            for (const s of coach.seats || []) {
-              if (s.free) freeSet.add(`${coach.coach}/${s.label}`);
-            }
+          let savedSeats: StoredSeatSelection[] = [];
+          try {
+            const rawSaved = sessionStorage.getItem('mahsr_seats');
+            if (rawSaved) savedSeats = JSON.parse(rawSaved);
+          } catch {
+            savedSeats = [];
           }
 
-          const matchingSaved = Array.isArray(savedSeats)
-            ? savedSeats.filter(
-                (s) =>
-                  s.serviceId === leg.serviceId &&
-                  (s.legIndex === undefined || s.legIndex === idx) &&
-                  (!s.classId || s.classId === legClass)
-              )
-            : [];
+          const defaultSeat = scenario?.defaultSeat || 'C2/12A';
 
-          const restored: string[] = [];
-          for (const s of matchingSaved) {
-            const full = `${s.coach}/${s.seat}`;
-            if (freeSet.has(full)) {
-              if (!restored.includes(full)) restored.push(full);
+          responses.forEach((res, idx) => {
+            nextSeatsByLeg[idx] = res;
+            const leg = legs[idx];
+            const legClass = res.classId || classByLeg[idx] || defaultClassId;
+            const freeSet = new Set<string>();
+            for (const coach of res.availability || []) {
+              for (const s of coach.seats || []) {
+                if (s.free) freeSet.add(`${coach.coach}/${s.label}`);
+              }
+            }
+
+            const matchingSaved = Array.isArray(savedSeats)
+              ? savedSeats.filter(
+                  (s) =>
+                    s.serviceId === leg.serviceId &&
+                    (s.legIndex === undefined || s.legIndex === idx) &&
+                    (!s.classId || s.classId === legClass)
+                )
+              : [];
+
+            const restored: string[] = [];
+            for (const s of matchingSaved) {
+              const full = `${s.coach}/${s.seat}`;
+              if (freeSet.has(full)) {
+                if (!restored.includes(full)) restored.push(full);
+              } else {
+                droppedSeats.push(`${leg.serviceId} ${full}`);
+              }
+            }
+
+            if (restored.length > 0) {
+              nextSelected[idx] = restored.slice(0, party);
+            } else if (
+              party === 1 &&
+              droppedSeats.length === 0 &&
+              !redirectedConflict &&
+              legClass === 'CC' &&
+              freeSet.has(defaultSeat)
+            ) {
+              nextSelected[idx] = [defaultSeat];
             } else {
-              droppedSeats.push(`${leg.serviceId} ${full}`);
+              nextSelected[idx] = [];
             }
+
+            const chosenFirst = nextSelected[idx][0];
+            const chosenCoach = chosenFirst ? seatParts(chosenFirst)?.coach : null;
+            const firstFreeCoach = res.availability?.find((c) => c.seats.some((s) => s.free))?.coach;
+            const fallbackCoach =
+              (legClass === 'CC' &&
+                res.availability?.find((c) => c.coach === 'C2' && c.seats.some((s) => s.free))?.coach) ||
+              firstFreeCoach ||
+              res.availability?.[0]?.coach ||
+              'C1';
+            nextCoach[idx] = chosenCoach || fallbackCoach;
+          });
+
+          setSeatsByLeg(nextSeatsByLeg);
+          setSelectedByLeg(nextSelected);
+          setActiveCoachByLeg(nextCoach);
+
+          const hasAnySelection = Object.values(nextSelected).some((arr) => arr.length > 0);
+          if (hasAnySelection && (!holdExpiresAt || isRefresh)) {
+            const nextExp = Date.now() + HOLD_TTL_MS;
+            setHoldExpiresAt(nextExp);
+            try {
+              sessionStorage.setItem('mahsr_hold_expires_at', String(nextExp));
+            } catch {}
           }
 
-          if (restored.length > 0) {
-            nextSelected[idx] = restored.slice(0, party);
-          } else if (party === 1 && droppedSeats.length === 0 && legClass === 'CC' && freeSet.has(defaultSeat)) {
-            nextSelected[idx] = [defaultSeat];
+          if (redirectedConflict) {
+            setConflictNotice(
+              `${redirectedConflict} Availability has been refreshed — please choose available seats.`
+            );
+          } else if (droppedSeats.length > 0) {
+            setConflictNotice(
+              `Previously selected seat (${droppedSeats.join(', ')}) is no longer available. Please choose another seat.`
+            );
           } else {
-            nextSelected[idx] = [];
+            setConflictNotice('');
           }
-
-          const chosenFirst = nextSelected[idx][0];
-          const chosenCoach = chosenFirst ? seatParts(chosenFirst)?.coach : null;
-          const fallbackCoach =
-            (legClass === 'CC' && res.availability?.find((c) => c.coach === 'C2')?.coach) ||
-            res.availability?.[0]?.coach ||
-            'C1';
-          nextCoach[idx] = chosenCoach || fallbackCoach;
+        })
+        .catch((e: any) => {
+          setError(e?.message || 'Seats unavailable');
+        })
+        .finally(() => {
+          setBusy(false);
+          setRefreshing(false);
         });
+    },
+    [legs, date, party, scenario?.defaultSeat, defaultClassId, classByLeg]
+  );
 
-        setSeatsByLeg(nextSeatsByLeg);
-        setSelectedByLeg(nextSelected);
-        setActiveCoachByLeg(nextCoach);
-        if (droppedSeats.length > 0) {
-          setConflictNotice(
-            `Previously selected seat (${droppedSeats.join(', ')}) is no longer available. Please choose another seat.`
-          );
-        } else {
-          setConflictNotice('');
-        }
-      })
-      .catch((e: any) => {
-        if (!cancelled) setError(e?.message || 'Seats unavailable');
-      })
-      .finally(() => {
-        if (!cancelled) setBusy(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+  useEffect(() => {
+    void loadAllLegSeats(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [legs, date, party, scenario?.defaultSeat, defaultClassId]);
 
   const handleClassChange = async (nextClassId: string) => {
@@ -313,8 +482,11 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
           ? [defaultSeat]
           : [];
       setSelectedByLeg((prev) => ({ ...prev, [activeLegIdx]: nextPick }));
+      const firstFreeCoach = res.availability?.find((c) => c.seats.some((s) => s.free))?.coach;
       const fallbackCoach =
-        (nextClassId === 'CC' && res.availability?.find((c) => c.coach === 'C2')?.coach) ||
+        (nextClassId === 'CC' &&
+          res.availability?.find((c) => c.coach === 'C2' && c.seats.some((s) => s.free))?.coach) ||
+        firstFreeCoach ||
         res.availability?.[0]?.coach ||
         'E1';
       setActiveCoachByLeg((prev) => ({ ...prev, [activeLegIdx]: fallbackCoach }));
@@ -357,11 +529,22 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
     []
   );
 
+  const ensureHoldTimer = () => {
+    if (!holdExpiresAt || holdExpiresAt <= Date.now()) {
+      const nextExp = Date.now() + HOLD_TTL_MS;
+      setHoldExpiresAt(nextExp);
+      try {
+        sessionStorage.setItem('mahsr_hold_expires_at', String(nextExp));
+      } catch {}
+    }
+  };
+
   const toggleSeat = (coach: string, label: string, free: boolean) => {
     if (!free) return;
     const full = `${coach}/${label}`;
     const removing = party > 1 && (selectedByLeg[activeLegIdx] || []).includes(full);
     announceSeat(label, removing ? 'remove' : 'add');
+    ensureHoldTimer();
     setSelectedByLeg((prev) => {
       const existing = prev[activeLegIdx] || [];
       if (party === 1) {
@@ -377,14 +560,41 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
     });
   };
 
+  const rows = currentSeatsData?.seatLayout?.rows || [11, 12, 13, 14];
+  const layoutLetters = currentSeatsData?.seatLayout?.letters || ['A', 'B', 'C', 'D'];
+  const aisleAfter = currentSeatsData?.seatLayout?.aisleBetween?.[0] || layoutLetters[1];
+  const columns = layoutLetters.flatMap((letter) => (letter === aisleAfter ? [letter, ''] : [letter]));
+  const windowLetters = currentSeatsData?.seatLayout?.windows || ['A', 'D'];
+
   const selectSuggested = () => {
     if (party <= 1 || !currentSeatsData) return;
-    const block = suggestBlock(currentSeatsData.availability, party);
+    const block = suggestBlock(
+      currentSeatsData.availability,
+      party,
+      a11y.stepFree,
+      rows,
+      windowLetters
+    );
     if (block) {
+      ensureHoldTimer();
       setSelectedByLeg((prev) => ({ ...prev, [activeLegIdx]: block }));
       const sp = seatParts(block[0]);
       if (sp) setCoachForLeg(sp.coach);
     }
+  };
+
+  const accessibleSuggestion = useMemo(
+    () => (a11y.stepFree ? suggestAccessibleSeats(availability, rows, windowLetters, party) : null),
+    [a11y.stepFree, availability, rows, windowLetters, party]
+  );
+
+  const selectAccessible = () => {
+    if (!accessibleSuggestion) return;
+    ensureHoldTimer();
+    setSelectedByLeg((prev) => ({ ...prev, [activeLegIdx]: accessibleSuggestion }));
+    const sp = seatParts(accessibleSuggestion[0]);
+    if (sp) setCoachForLeg(sp.coach);
+    announceSeat(accessibleSuggestion.map((s) => seatParts(s)?.row + (seatParts(s)?.letter || '')).join(', '), 'add');
   };
 
   const allLegsComplete = legs.every(
@@ -393,7 +603,15 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
   const currentLegComplete = currentSelected.length === party;
   const isLastLeg = activeLegIdx >= legs.length - 1;
 
+  const holdRemainingMs = holdExpiresAt ? Math.max(0, holdExpiresAt - nowMs) : null;
+  const holdExpired = holdRemainingMs !== null && holdRemainingMs === 0;
+  const holdUrgent = holdRemainingMs !== null && holdRemainingMs > 0 && holdRemainingMs < 2 * 60 * 1000;
+
   const handleContinue = () => {
+    if (holdExpired) {
+      void loadAllLegSeats(true);
+      return;
+    }
     if (!isLastLeg) {
       if (currentLegComplete) setActiveLegIdx((i) => Math.min(legs.length - 1, i + 1));
       return;
@@ -428,6 +646,8 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
     if (payload[0]) {
       sessionStorage.setItem('mahsr_seat', `${payload[0].coach}/${payload[0].seat}`);
     }
+    const exp = holdExpiresAt && holdExpiresAt > Date.now() ? holdExpiresAt : Date.now() + HOLD_TTL_MS;
+    sessionStorage.setItem('mahsr_hold_expires_at', String(exp));
     navigate('/review');
   };
 
@@ -447,9 +667,14 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
             <>
               <h2>Seats are unavailable</h2>
               <p role="alert">{error || 'The seat map could not be loaded.'}</p>
-              <button type="button" className="btn-outline" onClick={() => navigate('/search')}>
-                Back to search
-              </button>
+              <div className="booking-recovery-actions">
+                <button type="button" className="btn" onClick={() => void loadAllLegSeats(false)}>
+                  Try again
+                </button>
+                <button type="button" className="btn-outline" onClick={() => navigate('/search')}>
+                  Back to search
+                </button>
+              </div>
             </>
           )}
         </section>
@@ -457,14 +682,14 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
     );
   }
 
-  const rows = currentSeatsData.seatLayout?.rows || [11, 12, 13, 14];
-  const layoutLetters = currentSeatsData.seatLayout?.letters || ['A', 'B', 'C', 'D'];
-  const aisleAfter = currentSeatsData.seatLayout?.aisleBetween?.[0] || layoutLetters[1];
-  const columns = layoutLetters.flatMap((letter) => letter === aisleAfter ? [letter, ''] : [letter]);
-  const windowLetters = currentSeatsData.seatLayout?.windows || ['A', 'D'];
   const freeSeatsInCoach = (coachObj?.seats || []).filter((seat) => seat.free);
+  const totalFreeInClass = availability.reduce(
+    (sum, coach) => sum + coach.seats.filter((s) => s.free).length,
+    0
+  );
+  const classSoldOut = totalFreeInClass < party;
   const selectedInCoach = currentSelected.filter((seat) => seat.startsWith(`${activeCoach}/`)).length;
-  const suggested = suggestBlock(availability, party);
+  const suggested = suggestBlock(availability, party, a11y.stepFree, rows, windowLetters);
   const baseRailFare =
     typeof journey?.railFare === 'number'
       ? journey.railFare
@@ -485,7 +710,8 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
         <h1>Choose your seat{party > 1 ? 's' : ''}</h1>
         <p>
           {stationName(currentLeg.from)} to {stationName(currentLeg.to)}
-          {' · '}{currentLeg.serviceId}
+          {' · '}
+          {currentLeg.serviceId}
           {currentLeg.dep ? ` · Departs ${currentLeg.dep} IST` : ''}
           {legs.length === 1 ? ' · Direct' : ''}
         </p>
@@ -504,25 +730,66 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
                 disabled={changingClass}
                 aria-current={idx === activeLegIdx ? 'step' : undefined}
               >
-                <strong>Train {idx + 1} of {legs.length} · {leg.serviceId}</strong>
-                <span>{stationName(leg.from)} to {stationName(leg.to)}</span>
-                <small>{count} of {party} seats selected</small>
+                <strong>
+                  Train {idx + 1} of {legs.length} · {leg.serviceId}
+                </strong>
+                <span>
+                  {stationName(leg.from)} to {stationName(leg.to)}
+                </span>
+                <small>
+                  {count} of {party} seats selected
+                </small>
               </button>
             );
           })}
         </div>
       )}
 
-      {conflictNotice && <p className="status warn booking-notice" role="alert">{conflictNotice}</p>}
+      {conflictNotice && (
+        <p className="status warn booking-notice" role="alert">
+          {conflictNotice}
+        </p>
+      )}
+
+      {holdExpired && (
+        <div className="status warn booking-notice booking-soldout-box" role="alert">
+          <div>
+            <strong>Seat selection window expired</strong>
+            <p>Refresh availability to confirm your seats are still open before checkout.</p>
+          </div>
+          <button
+            type="button"
+            className="btn-outline"
+            disabled={refreshing}
+            onClick={() => void loadAllLegSeats(true)}
+          >
+            <RefreshSvg /> {refreshing ? 'Refreshing…' : 'Refresh availability'}
+          </button>
+        </div>
+      )}
 
       <div className="booking-grid">
         <section className="booking-panel booking-panel-stack" aria-label="Class, coach and seat selection">
           <div className="booking-section">
             <div className="booking-section-heading">
               <h2>Travel class</h2>
-              {changingClass && <span role="status">Loading class seats…</span>}
+              <div className="booking-heading-actions">
+                {changingClass && <span role="status">Loading class seats…</span>}
+                <button
+                  type="button"
+                  className="btn-ghost booking-refresh-btn"
+                  disabled={refreshing || changingClass}
+                  onClick={() => void loadAllLegSeats(true)}
+                >
+                  <RefreshSvg /> {refreshing ? 'Refreshing…' : 'Refresh'}
+                </button>
+              </div>
             </div>
-            {classError && <p className="status error booking-notice" role="alert">{classError}</p>}
+            {classError && (
+              <p className="status error booking-notice" role="alert">
+                {classError}
+              </p>
+            )}
             <div className="booking-class-options" role="group" aria-label="Travel class">
               {classesList.map((travelClass) => (
                 <button
@@ -536,16 +803,53 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
                   }}
                 >
                   <strong>{travelClass.name}</strong>
-                  <span>{travelClass.id} · {travelClass.fareMultiplier}× fare</span>
+                  <span>
+                    {travelClass.id} · {travelClass.fareMultiplier}× fare
+                  </span>
                 </button>
               ))}
             </div>
           </div>
 
+          {classSoldOut && (
+            <div className="booking-section">
+              <div className="status warn booking-soldout-box" role="alert">
+                <div>
+                  <strong>
+                    {totalFreeInClass === 0
+                      ? `${currentClassObj?.name || currentClassId} is sold out on ${currentLeg.serviceId}`
+                      : `Only ${totalFreeInClass} seat${totalFreeInClass === 1 ? '' : 's'} left in ${currentClassId} (need ${party})`}
+                  </strong>
+                  <p>Switch to another travel class or search alternative departures.</p>
+                </div>
+                <div className="booking-recovery-actions">
+                  {classesList
+                    .filter((c) => c.id !== currentClassId)
+                    .map((alt) => (
+                      <button
+                        key={alt.id}
+                        type="button"
+                        className="btn-outline"
+                        disabled={changingClass}
+                        onClick={() => void handleClassChange(alt.id)}
+                      >
+                        Try {alt.id} ({alt.name})
+                      </button>
+                    ))}
+                  <button type="button" className="btn-outline" onClick={() => navigate('/search')}>
+                    Back to search
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="booking-section" aria-busy={changingClass}>
             <div className="booking-section-heading">
               <h2>Choose a coach</h2>
-              <span>{availability.length} coaches · {currentClassId}</span>
+              <span>
+                {availability.length} coaches · {currentClassId}
+              </span>
             </div>
             {availability.length > 0 ? (
               <CoachPicker
@@ -566,6 +870,31 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
                 <h2>Coach {activeCoach} seats</h2>
                 <span>{selectedInCoach} selected in this coach</span>
               </div>
+
+              {a11y.stepFree && (
+                <div className="booking-a11y-callout" role="region" aria-label="Accessible seat recommendation">
+                  <div className="booking-a11y-callout-copy">
+                    <AccessibilitySvg />
+                    <div>
+                      <strong>Step-free preference active</strong>
+                      <p>
+                        Aisle seats in the first and last rows are closest to coach doors for easier boarding.
+                      </p>
+                    </div>
+                  </div>
+                  {accessibleSuggestion && (
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      disabled={changingClass}
+                      onClick={selectAccessible}
+                    >
+                      Select near-door seat{party > 1 ? 's' : ''}
+                    </button>
+                  )}
+                </div>
+              )}
+
               {seatToast && (
                 <div
                   key={`${seatToast.label}-${seatToast.kind}`}
@@ -573,7 +902,7 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
                   role="status"
                 >
                   <span className="seat-toast-icon" aria-hidden="true">
-                    {seatToast.kind === 'add' ? '✓' : '↺'}
+                    {seatToast.kind === 'add' ? <CheckSvg /> : <UndoSvg />}
                   </span>
                   <span>
                     Seat <strong>{seatToast.label}</strong>{' '}
@@ -581,9 +910,14 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
                   </span>
                 </div>
               )}
+
               {party > 1 && currentSelected.length === 0 && (
                 <div className="booking-group-option">
-                  <p>{suggested ? 'A group of seats is available in the same row.' : 'Choose seats individually. No adjacent block is available.'}</p>
+                  <p>
+                    {suggested
+                      ? 'A group of seats is available in the same row.'
+                      : 'Choose seats individually. No adjacent block is available.'}
+                  </p>
                   <button
                     type="button"
                     className="btn-outline"
@@ -597,11 +931,31 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
 
               <div className="booking-seat-map">
                 <div className="booking-seat-legend" aria-label="Seat legend">
-                  <span><i className="booking-seat-key" aria-hidden="true" /> Available</span>
-                  <span><i className="booking-seat-key is-selected" aria-hidden="true" /> Selected</span>
-                  <span><i className="booking-seat-key is-taken" aria-hidden="true" /> Taken</span>
+                  <span>
+                    <i className="booking-seat-key" aria-hidden="true" /> Available
+                  </span>
+                  <span>
+                    <i className="booking-seat-key is-selected" aria-hidden="true" /> Selected
+                  </span>
+                  <span>
+                    <i className="booking-seat-key is-taken" aria-hidden="true" /> Taken
+                  </span>
+                  {a11y.stepFree && (
+                    <span>
+                      <i className="booking-seat-key is-accessible" aria-hidden="true" /> Near door
+                    </span>
+                  )}
                 </div>
-                <div className="booking-seat-grid" style={{ gridTemplateColumns: columns.map((letter) => letter ? "minmax(0, 1fr)" : "minmax(2rem, .65fr)").join(" ") }} role="group" aria-label={`Seats in Coach ${activeCoach}`}>
+                <div
+                  className="booking-seat-grid"
+                  style={{
+                    gridTemplateColumns: columns
+                      .map((letter) => (letter ? 'minmax(0, 1fr)' : 'minmax(2rem, .65fr)'))
+                      .join(' '),
+                  }}
+                  role="group"
+                  aria-label={`Seats in Coach ${activeCoach}`}
+                >
                   {columns.map((letter) => (
                     <small key={letter || 'aisle'} className="booking-seat-column" aria-hidden="true">
                       {!letter ? 'Aisle' : windowLetters.includes(letter) ? 'Window' : ''}
@@ -609,20 +963,30 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
                   ))}
                   {rows.flatMap((row) =>
                     columns.map((letter) => {
-                      if (!letter) return <small key={`aisle-${row}`} className="booking-aisle" aria-hidden="true">{row}</small>;
+                      if (!letter) {
+                        return (
+                          <small key={`aisle-${row}`} className="booking-aisle" aria-hidden="true">
+                            {row}
+                          </small>
+                        );
+                      }
                       const label = `${row}${letter}`;
                       const full = `${activeCoach}/${label}`;
                       const free = coachObj.seats.some((seat) => seat.label === label && seat.free);
                       const chosen = currentSelected.includes(full);
                       const position = windowLetters.includes(letter) ? 'Window' : 'Aisle';
+                      const nearDoor =
+                        a11y.stepFree && free && isNearDoorAisle(row, letter, rows, windowLetters);
                       return (
                         <button
                           key={full}
                           type="button"
-                          className={`booking-seat${free ? '' : ' is-taken'}`}
+                          className={`booking-seat${free ? '' : ' is-taken'}${nearDoor ? ' is-accessible' : ''}`}
                           disabled={!free || changingClass}
                           aria-pressed={chosen}
-                          aria-label={`Coach ${activeCoach}, Seat ${label}, ${position}, ${chosen ? 'Selected' : free ? 'Available' : 'Taken'}`}
+                          aria-label={`Coach ${activeCoach}, Seat ${label}, ${position}${
+                            nearDoor ? ', near door recommended for step-free' : ''
+                          }, ${chosen ? 'Selected' : free ? 'Available' : 'Taken'}`}
                           onClick={() => toggleSeat(activeCoach, label, free)}
                         >
                           {label}
@@ -637,19 +1001,31 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
                 <label htmlFor="keyboard-seat-select">Keyboard seat list</label>
                 <select
                   id="keyboard-seat-select"
-                  value={party === 1 ? currentSelected.find((seat) => seat.startsWith(`${activeCoach}/`)) || '' : ''}
+                  value={
+                    party === 1
+                      ? currentSelected.find((seat) => seat.startsWith(`${activeCoach}/`)) || ''
+                      : ''
+                  }
                   disabled={freeSeatsInCoach.length === 0 || changingClass}
                   onChange={(event) => {
                     const seat = seatParts(event.target.value);
                     if (seat) toggleSeat(seat.coach, `${seat.row}${seat.letter}`, true);
                   }}
                 >
-                  <option value="">{freeSeatsInCoach.length ? `Choose available seat in ${activeCoach}…` : `No available seats in ${activeCoach}`}</option>
+                  <option value="">
+                    {freeSeatsInCoach.length
+                      ? `Choose available seat in ${activeCoach}…`
+                      : `No available seats in ${activeCoach}`}
+                  </option>
                   {freeSeatsInCoach.map((seat) => {
                     const full = `${activeCoach}/${seat.label}`;
+                    const nearDoor =
+                      a11y.stepFree && isNearDoorAisle(seat.row, seat.letter, rows, windowLetters);
                     return (
                       <option key={full} value={full}>
-                        {seat.label} ({seat.window ? 'Window' : 'Aisle'}){currentSelected.includes(full) ? ' · selected' : ''}
+                        {seat.label} ({seat.window ? 'Window' : 'Aisle'}
+                        {nearDoor ? ' · Near door' : ''})
+                        {currentSelected.includes(full) ? ' · selected' : ''}
                       </option>
                     );
                   })}
@@ -662,11 +1038,30 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
         <aside className="booking-panel booking-summary" aria-labelledby="seat-summary-title">
           <div className="booking-summary-banner">
             <h2 id="seat-summary-title">Seat summary</h2>
-            <p>{party} adult{party > 1 ? 's' : ''} · {currentClassObj?.name || currentClassId}</p>
+            <p>
+              {party} adult{party > 1 ? 's' : ''} · {currentClassObj?.name || currentClassId}
+            </p>
           </div>
           <div className="booking-summary-body">
+            {holdRemainingMs !== null && (
+              <div
+                className={`booking-timer${holdUrgent ? ' is-urgent' : ''}${holdExpired ? ' is-expired' : ''}`}
+                role="status"
+                aria-live="off"
+              >
+                <ClockSvg />
+                <span>
+                  {holdExpired
+                    ? 'Hold window expired — refresh seats'
+                    : `Hold window: ${fmtCountdown(holdRemainingMs)}`}
+                </span>
+              </div>
+            )}
+
             <div className="booking-selection" aria-live="polite">
-              <strong>{currentSelected.length ? currentSelected.join(', ') : 'No seats selected'}</strong>
+              <strong>
+                {currentSelected.length ? currentSelected.join(', ') : 'No seats selected'}
+              </strong>
               <span>
                 {currentSelected.length === 1
                   ? `${windowLetters.includes(currentSelected[0].slice(-1)) ? 'Window' : 'Aisle'} seat`
@@ -678,24 +1073,37 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
                 const picks = selectedByLeg[idx] || [];
                 return (
                   <div key={`${leg.serviceId}-${idx}`}>
-                    <dt><strong>{leg.serviceId}</strong> · {stationName(leg.from)} to {stationName(leg.to)}</dt>
+                    <dt>
+                      <strong>{leg.serviceId}</strong> · {stationName(leg.from)} to{' '}
+                      {stationName(leg.to)}
+                    </dt>
                     <dd>{picks.length > 0 ? picks.join(', ') : 'Pending'}</dd>
                   </div>
                 );
               })}
             </dl>
             <div className="booking-total">
-              <span>Rail fare per adult{currentMultiplier !== 1 ? ` · ${currentMultiplier}× class fare` : ''}</span>
+              <span>
+                Rail fare per adult
+                {currentMultiplier !== 1 ? ` · ${currentMultiplier}× class fare` : ''}
+              </span>
               <strong className="tabular">{fmtFare(railFare)}</strong>
             </div>
             <div className="booking-actions">
               <button
                 type="button"
                 className="btn"
-                disabled={changingClass || (isLastLeg ? !allLegsComplete : !currentLegComplete)}
+                disabled={
+                  changingClass ||
+                  (!holdExpired && (isLastLeg ? !allLegsComplete : !currentLegComplete))
+                }
                 onClick={handleContinue}
               >
-                {isLastLeg ? 'Continue to review' : `Next train (${activeLegIdx + 2} of ${legs.length})`}
+                {holdExpired
+                  ? 'Refresh availability'
+                  : isLastLeg
+                    ? 'Continue to review'
+                    : `Next train (${activeLegIdx + 2} of ${legs.length})`}
               </button>
               {legs.length > 1 && activeLegIdx > 0 && (
                 <button
@@ -710,7 +1118,9 @@ export default function SeatSelection({ navigate }: { navigate: (to: string) => 
               <p>
                 {currentSelected.length < party
                   ? `Select ${party - currentSelected.length} more ${party - currentSelected.length === 1 ? 'seat' : 'seats'} to continue.`
-                  : isLastLeg && !allLegsComplete ? 'Finish selecting seats for your other train.' : null}
+                  : isLastLeg && !allLegsComplete
+                    ? 'Finish selecting seats for your other train.'
+                    : null}
               </p>
             </div>
           </div>
