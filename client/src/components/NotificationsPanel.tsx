@@ -1,14 +1,15 @@
 import { useEffect, useRef } from 'react';
 import { useNotifications, type NotificationKind } from '../hooks/useNotifications';
+import Icon, { type IconName } from './Icon';
 
-const KIND_ICON: Record<NotificationKind, string> = {
-  platform_change: '🔄',
-  delay: '⏱️',
-  boarding: '🚉',
-  arrival: '📍',
-  step_free: '♿',
-  connection: '🧭',
-  info: '💡',
+const KIND_ICON: Record<NotificationKind, IconName> = {
+  platform_change: 'route',
+  delay: 'clock',
+  boarding: 'train',
+  arrival: 'location',
+  step_free: 'lift',
+  connection: 'route',
+  info: 'info',
 };
 
 export interface NotificationsPanelProps {
@@ -62,7 +63,7 @@ export default function NotificationsPanel({ open, onClose, onNavigate }: Notifi
             </button>
           )}
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close notifications">
-            ✕
+            <Icon name="close" size={16} />
           </button>
         </div>
       </div>
@@ -79,7 +80,7 @@ export default function NotificationsPanel({ open, onClose, onNavigate }: Notifi
               onClick={() => markRead(item.id)}
             >
               <span className="notification-icon" aria-hidden="true">
-                {KIND_ICON[item.kind]}
+                <Icon name={KIND_ICON[item.kind]} size={18} />
               </span>
               <span className="notification-copy">
                 <strong>{item.title}</strong>
