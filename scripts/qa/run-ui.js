@@ -162,6 +162,10 @@ async function runGoldenFlow(page, baseUrl, errors) {
 
   const payDialog = page.locator('[role="dialog"]');
   await payDialog.waitFor({ state: 'visible', timeout: 10000 });
+  const consentCheckbox = payDialog.locator('.booking-consent-box input[type="checkbox"]').first();
+  if (await consentCheckbox.count()) {
+    await consentCheckbox.check();
+  }
   const simulatePayBtn = payDialog.locator('button:has-text("Simulate payment")').first();
   await Promise.all([
     page.waitForURL(/\/ticket\//, { timeout: 15000 }),

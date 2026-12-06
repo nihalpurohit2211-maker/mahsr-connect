@@ -45,7 +45,7 @@ export default function Navbar({
   const topLinks = [
     { path: '/search', label: 'Plan Travel' },
     { path: tripHref, label: 'My Trips' },
-    { path: '/station/BSR', label: 'Stations' },
+    { path: '/stations/BSR', label: 'Stations' },
     { path: '/dashboard', label: 'Services' },
     { path: '/support', label: 'Help' },
   ];

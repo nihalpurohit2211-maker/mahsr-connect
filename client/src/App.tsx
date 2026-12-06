@@ -9,6 +9,7 @@ import Review from './pages/Review';
 import Ticket from './pages/Ticket';
 import MyTrip from './pages/MyTrip';
 import StationBoarding from './pages/StationBoarding';
+import StationExplorer from './pages/StationExplorer';
 import Onboard from './pages/Onboard';
 import Arrival from './pages/Arrival';
 import Guide from './pages/Guide';
@@ -39,8 +40,8 @@ const ROUTES: Route[] = [
   { path: '/ticket/:id', component: Ticket },
   { path: '/trip', component: MyTrip },
   { path: '/trip/:id', component: MyTrip },
-  { path: '/stations', component: StationBoarding },
-  { path: '/stations/:id', component: StationBoarding },
+  { path: '/stations', component: StationExplorer },
+  { path: '/stations/:id', component: StationExplorer },
   { path: '/station/:id', component: StationBoarding },
   { path: '/onboard/:id', component: Onboard },
   { path: '/arrival/:id', component: Arrival },

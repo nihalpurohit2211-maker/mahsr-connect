@@ -186,7 +186,7 @@ export default function AppShell({
       items: [
         {
           id: 'stations',
-          path: '/station/BSR',
+          path: '/stations/BSR',
           label: 'Stations',
           icon: 'location',
           match: (p) => p.startsWith('/station'),
