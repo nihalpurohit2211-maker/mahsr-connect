@@ -58,7 +58,7 @@
   color-scheme: light;
   --font-base: 16px;
   --space-unit: 4px;
-  --rail-width: 60px;
+  --rail-width: 64px;
   --rail-expanded: 216px;
 }
 
@@ -2044,7 +2044,6 @@ div:has(+ .seatgrid) > span:nth-child(3) {
     max-width: calc(100vw - 16px) !important;
     max-height: calc(100vh - 144px) !important;
     overflow-y: auto !important;
-    z-index: 60 !important;
   }
   main {
     padding-bottom: 92px !important;

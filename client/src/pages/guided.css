@@ -71,14 +71,18 @@
 
 .guided-lang-select {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
   font-size: 0.85rem;
   font-weight: 600;
   color: var(--text-muted);
 }
 
 .guided-lang-select select {
+  min-width: 0;
+  max-width: 100%;
   min-height: var(--touch);
   padding: 8px 10px;
   border: 1px solid var(--border-strong);
@@ -159,9 +163,16 @@
   min-width: 0;
 }
 
+.guided-main > .card,
+.guided-chat.card {
+  padding: 18px 20px;
+}
+
 .guided-chat {
   position: sticky;
   top: 84px;
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
 }
 
 .guided-question-card {
@@ -287,6 +298,7 @@
 }
 
 .guided-slots-grid div {
+  min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-sm);
@@ -294,6 +306,8 @@
 }
 
 .guided-slots-grid dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 0.74rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -302,6 +316,8 @@
 }
 
 .guided-slots-grid dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin: 2px 0 0;
   font-weight: 600;
   color: var(--text);
@@ -394,6 +410,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
 }
 
 .guided-train-body small {
@@ -448,6 +467,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
   font-size: 0.85rem;
   font-weight: 600;
   color: var(--text-muted);
@@ -455,6 +475,9 @@
 
 .guided-stops input,
 .guided-select-inline select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: var(--touch);
   padding: 8px 10px;
   border: 1px solid var(--border-strong);
@@ -484,6 +507,8 @@
 }
 
 .guided-review dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text-muted);
   font-size: 0.8rem;
   font-weight: 700;
@@ -492,6 +517,8 @@
 }
 
 .guided-review dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   font-weight: 600;
   color: var(--text);
@@ -525,12 +552,14 @@
 }
 
 .guided-message {
+  min-width: 0;
   max-width: 92%;
   padding: 8px 11px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .guided-message.is-you {
@@ -558,6 +587,7 @@
 .guided-message p {
   margin: 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-size: 0.92rem;
 }
 
@@ -581,6 +611,7 @@
 
 .guided-input-row input {
   width: 100%;
+  min-width: 0;
   min-height: var(--touch);
   padding: 10px 12px;
   border: 1px solid var(--border-strong);
@@ -633,6 +664,8 @@
 
   .guided-chat {
     position: static;
+    max-height: none;
+    overflow-y: visible;
   }
 
   .guided-log {
@@ -641,6 +674,24 @@
 }
 
 @media (max-width: 640px) {
+  .guided-main > .card,
+  .guided-chat.card {
+    padding: 14px 16px;
+  }
+
+  .guided-progress {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+
+  .guided-controls-bar .btn,
+  .guided-actions .btn {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+
   .guided-slots-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

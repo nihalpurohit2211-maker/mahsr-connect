@@ -591,16 +591,12 @@ textarea:focus-visible {
   }
 
   .header .demo-drawer {
-    top: 104px !important;
-    max-height: calc(100dvh - 166px) !important;
+    top: 62px !important;
+    max-height: calc(100dvh - 144px) !important;
   }
 }
 
-@media (max-width: 360px) {
-  .search-form .seg-group {
-    grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
-  }
-
+@media (max-width: 480px) {
   .search-route-fields {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 7px;
@@ -613,5 +609,17 @@ textarea:focus-visible {
   .search-route-fields button {
     grid-area: 1 / 2 / span 2;
     align-self: center;
+  }
+}
+
+@media (max-width: 420px) {
+  .search-date-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 360px) {
+  .search-form .seg-group {
+    grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
   }
 }

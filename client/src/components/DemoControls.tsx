@@ -299,12 +299,14 @@ export default function DemoControls({ tripId: propTripId, navigate }: DemoContr
         <span className="demo-clock-pill" aria-label={`Sample time ${clock}`}>
           {clock}
         </span>
-        <span>{open ? 'Hide demo' : autoPlay ? 'Auto-playing' : tripId ? 'Demo live' : 'Demo'}</span>
+        <span className="demo-toggle-label">
+          {open ? 'Hide demo' : autoPlay ? 'Auto-playing' : tripId ? 'Demo live' : 'Demo'}
+        </span>
       </button>
 
       <button
         type="button"
-        className="btn-outline"
+        className="btn-outline demo-reset-inline"
         disabled={busy}
         onClick={async () => {
           if (busy) return;

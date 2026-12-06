@@ -57,6 +57,7 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
   const [phoneInput, setPhoneInput] = useState('');
   const [editingPhone, setEditingPhone] = useState(false);
   const [waProvider, setWaProvider] = useState<'twilio-whatsapp' | 'simulated'>('simulated');
+  const [sandboxInfo, setSandboxInfo] = useState<{ sandboxFrom?: string | null; joinCode?: string | null }>({});
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [otpVerified, setOtpVerified] = useState(false);
@@ -90,6 +91,13 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
 
   useEffect(() => {
     void loadPrefs();
+    api
+      .whatsappStatus()
+      .then((status) => {
+        setWaProvider(status.configured ? 'twilio-whatsapp' : 'simulated');
+        setSandboxInfo({ sandboxFrom: status.sandboxFrom, joinCode: status.joinCode });
+      })
+      .catch(() => {});
   }, [loadPrefs]);
 
   const toggleEvent = (eventId: string) => {
@@ -131,7 +139,9 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
       setEditingPhone(!updated.maskedPhone);
       setStatusMsg(
         updated.consent
-          ? 'Simulated SMS alert preferences saved.'
+          ? updated.providerStatus === 'twilio-whatsapp'
+            ? 'WhatsApp & SMS alert preferences saved.'
+            : 'Simulated SMS alert preferences saved.'
           : 'Phone alerts opted out and stored number cleared.'
       );
     } catch (err) {
@@ -213,10 +223,17 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
 
       <p style={{ margin: '0 0 12px', fontSize: '0.88rem', color: 'var(--muted)' }}>
         Opt in to receive{' '}
-        {waProvider === 'twilio-whatsapp'
+        {waProvider === 'twilio-whatsapp' || prefs?.providerStatus === 'twilio-whatsapp'
           ? 'live WhatsApp Sandbox'
           : 'simulated WhatsApp/SMS'}{' '}
         notifications for trip <strong>{tripId}</strong>.
+        {waProvider === 'twilio-whatsapp' && sandboxInfo.joinCode && sandboxInfo.sandboxFrom && (
+          <span>
+            {' '}
+            First send <strong>{sandboxInfo.joinCode}</strong> to{' '}
+            <strong>{sandboxInfo.sandboxFrom.replace(/^whatsapp:/, '')}</strong> on WhatsApp to join the sandbox.
+          </span>
+        )}
       </p>
 
       {loading ? (
@@ -243,7 +260,12 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
               onChange={(e) => setConsent(e.target.checked)}
               style={{ width: '18px', height: '18px', accentColor: 'var(--action)' }}
             />
-            <span>I consent to store my mobile number for simulated trip SMS updates</span>
+            <span>
+              I consent to store my mobile number for{' '}
+              {waProvider === 'twilio-whatsapp' || prefs?.providerStatus === 'twilio-whatsapp'
+                ? 'WhatsApp & SMS trip updates'
+                : 'simulated trip SMS updates'}
+            </span>
           </label>
 
           {prefs?.maskedPhone && !editingPhone ? (
@@ -314,7 +336,15 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
                   inputMode="tel"
                   placeholder="+919876543210 or 9876543210"
                   value={phoneInput}
-                  onChange={(e) => setPhoneInput(e.target.value)}
+                  onChange={(e) => {
+                    setPhoneInput(e.target.value);
+                    if (otpSent || otpVerified || otpCode || otpNotice) {
+                      setOtpSent(false);
+                      setOtpVerified(false);
+                      setOtpCode('');
+                      setOtpNotice(null);
+                    }
+                  }}
                   disabled={!consent || saving}
                   style={{
                     flex: '1 1 220px',
@@ -383,21 +413,24 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
                     maxLength={6}
                     placeholder="6-digit OTP"
                     value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value)}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     aria-label="6-digit WhatsApp OTP code"
                     style={{
                       width: '140px',
-                      minHeight: '40px',
-                      padding: '6px 10px',
+                      minHeight: '44px',
+                      padding: '8px 12px',
                       borderRadius: 'var(--radius-sm)',
                       border: '1px solid var(--border-strong)',
+                      background: 'var(--panel)',
+                      color: 'var(--ink)',
+                      fontSize: '0.95rem',
                     }}
                   />
                   <button
                     type="button"
-                    className="btn-primary"
+                    className="btn"
                     disabled={otpBusy || otpCode.trim().length !== 6}
-                    style={{ minHeight: '40px' }}
+                    style={{ minHeight: '44px', borderRadius: 'var(--radius-sm)' }}
                     onClick={async () => {
                       setError(null);
                       setOtpBusy(true);
@@ -419,7 +452,7 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
                 </div>
               )}
               {otpNotice && (
-                <p style={{ margin: '6px 0 0', fontSize: '0.84rem', color: otpVerified ? 'var(--success, #16764B)' : 'var(--muted)' }}>
+                <p style={{ margin: '6px 0 0', fontSize: '0.84rem', color: otpVerified ? 'var(--positive)' : 'var(--muted)' }}>
                   {otpNotice}
                 </p>
               )}
@@ -526,7 +559,9 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
       {prefs && prefs.smsLog && prefs.smsLog.length > 0 && (
         <div style={{ marginTop: '16px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
           <h3 style={{ margin: '0 0 8px', fontSize: '0.92rem', color: 'var(--ink)' }}>
-            Simulated SMS log (by event ID)
+            {waProvider === 'twilio-whatsapp' || prefs?.providerStatus === 'twilio-whatsapp'
+              ? 'WhatsApp & SMS alert log (by event ID)'
+              : 'Simulated SMS log (by event ID)'}
           </h3>
           <ul
             style={{

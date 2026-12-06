@@ -119,10 +119,10 @@ const STATION_3D_MAPS: Record<string, { src: string; alt: string; perspective?: 
       taxi_stand: [140, 470],
       ticket_hall: [365, 290],
       help_desk: [355, 395],
-      lift_l0: [450, 285],
-      stairs_l0: [475, 185],
-      lift_l1: [450, 285],
-      stairs_l1: [475, 185],
+      lift_l0: [440, 295],
+      stairs_l0: [480, 195],
+      lift_l1: [468, 265],
+      stairs_l1: [510, 170],
       foot_overbridge: [580, 280],
       pf1_gate: [645, 130],
       pf2_gate: [645, 445],
@@ -230,11 +230,8 @@ function IllustratedStationMap({
         style={{
           position: 'relative',
           width: '100%',
-          aspectRatio: '16 / 9',
-          minHeight: 280,
+          aspectRatio: '1000 / 560',
           overflow: 'hidden',
-          transform: perspective ? 'perspective(1050px) rotateX(28deg) scale(1.04)' : undefined,
-          transformOrigin: 'center 62%',
         }}
       >
         <img
@@ -245,14 +242,14 @@ function IllustratedStationMap({
             inset: 0,
             width: '100%',
             height: '100%',
-            objectFit: 'cover',
+            objectFit: 'contain',
             display: 'block',
             userSelect: 'none',
           }}
         />
         <svg
           viewBox="0 0 1000 560"
-          preserveAspectRatio="none"
+          preserveAspectRatio="xMidYMid meet"
           style={{
             position: 'absolute',
             inset: 0,
@@ -274,7 +271,7 @@ function IllustratedStationMap({
             const hasStartOrTarget = pNodes.some((n) => n.id === endId || n.id === startId);
             const chipW = Math.max(114, Math.min(220, plat.label.length * 7.2 + 24));
             const chipX = Math.max(8, Math.min(1000 - chipW - 8, avgX - chipW / 2));
-            const chipY = Math.max(8, hasStartOrTarget ? avgY - 46 : avgY - 38);
+            const chipY = Math.max(8, Math.min(530, hasStartOrTarget ? avgY - 46 : avgY - 38));
             return (
               <g key={plat.id}>
                 <rect
@@ -363,23 +360,27 @@ function IllustratedStationMap({
                   stroke="#FFFFFF"
                   strokeWidth={3}
                 />
-                {isStart && (
-                  <g>
-                    <rect x={clampedX - 78} y={Math.max(10, pos.y - 54)} width={156} height={36} rx={6} fill="#0756C9" stroke="#FFFFFF" strokeWidth={1.5} />
-                    <text x={clampedX} y={Math.max(25, pos.y - 39)} textAnchor="middle" fontSize="11.5" fontWeight="800" fill="#FFFFFF">
-                      You are here
-                    </text>
-                    <text x={clampedX} y={Math.max(39, pos.y - 25)} textAnchor="middle" fontSize="10" fontWeight="600" fill="#EBF2FC">
-                      {node.label.slice(0, 24)}
-                    </text>
-                  </g>
-                )}
+                {isStart && (() => {
+                  const boxY = pos.y < 60 ? Math.min(510, pos.y + 16) : Math.max(10, pos.y - 54);
+                  const startLabel = node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label;
+                  return (
+                    <g>
+                      <rect x={clampedX - 78} y={boxY} width={156} height={36} rx={6} fill="#0756C9" stroke="#FFFFFF" strokeWidth={1.5} />
+                      <text x={clampedX} y={boxY + 15} textAnchor="middle" fontSize="11.5" fontWeight="800" fill="#FFFFFF">
+                        You are here
+                      </text>
+                      <text x={clampedX} y={boxY + 29} textAnchor="middle" fontSize="10" fontWeight="600" fill="#EBF2FC">
+                        {startLabel}
+                      </text>
+                    </g>
+                  );
+                })()}
                 {isTarget && (() => {
                   const targetTitle = node.label.length > 28 ? `${node.label.slice(0, 27)}…` : node.label;
                   const targetSub = bookedCoach && bookedSeat ? `${bookedCoach} · Seat ${bookedSeat}` : 'Target destination';
                   const boxW = Math.max(168, targetTitle.length * 6.4 + 28);
                   const boxX = Math.max(8, Math.min(1000 - boxW - 8, clampedX - boxW / 2));
-                  const boxY = Math.min(510, pos.y + 16);
+                  const boxY = pos.y > 475 ? Math.max(10, pos.y - 52) : Math.min(510, pos.y + 16);
                   return (
                     <g>
                       <rect x={boxX} y={boxY} width={boxW} height={36} rx={6} fill="#10243B" stroke="#FFFFFF" strokeWidth={1.5} />
@@ -471,6 +472,21 @@ export default function StationMapOverlay(props: StationMapOverlayProps) {
     return <IllustratedStationMap {...props} art={art2d} />;
   }
 
+  return <LeafletStationMap {...props} />;
+}
+
+function LeafletStationMap(props: StationMapOverlayProps) {
+  const {
+    stationData,
+    routeData,
+    userLandmarkNodeId,
+    targetNodeId,
+    bookedCoach,
+    bookedSeat,
+    liftClosed = false,
+    onSelectNode,
+  } = props;
+  const station = stationData?.station;
   const rawNodes = (station?.nodes || []) as RawNode[];
   const platforms = station?.platforms || [];
 

@@ -76,6 +76,8 @@
 .booking-summary {
   position: sticky;
   top: 96px;
+  max-height: calc(100dvh - 112px);
+  overflow-y: auto;
 }
 
 .booking-summary-banner {
@@ -671,10 +673,16 @@
   gap: 0 14px;
 }
 
+.booking-field-row .field {
+  min-width: 0;
+}
+
 .booking-checkbox {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   color: var(--text);
   font-size: 0.875rem;
   font-weight: 650;
@@ -692,11 +700,18 @@
 .booking-checkbox-select {
   justify-content: space-between;
   flex-wrap: wrap;
-  margin-top: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .booking-checkbox-select select {
+  min-width: 0;
+  max-width: 100%;
   min-height: 40px;
+}
+
+.booking-group-option > p.booking-meta {
+  flex-basis: 100%;
 }
 
 @media (max-width: 640px) {
@@ -707,7 +722,7 @@
 
 .booking-route {
   display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(1rem, 1fr) minmax(0, max-content);
+  grid-template-columns: minmax(0, 1fr) minmax(28px, 0.7fr) minmax(0, 1fr);
   align-items: start;
   gap: 12px;
 }
@@ -724,8 +739,8 @@
 
 .booking-route strong {
   color: var(--brand-navy);
-  font-size: 1.875rem;
-  line-height: 2.25rem;
+  font-size: clamp(1.375rem, 3.2vw, 1.875rem);
+  line-height: 1.2;
 }
 
 .booking-route span {
@@ -831,7 +846,7 @@
 
 .booking-payment-options > div {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
   gap: 8px;
 }
 
@@ -1071,6 +1086,8 @@
 
   .booking-summary {
     position: static;
+    max-height: none;
+    overflow-y: visible;
   }
 
   .booking-login-art {
@@ -1081,6 +1098,14 @@
 @media (max-width: 520px) {
   .booking-heading {
     margin-bottom: 16px;
+  }
+
+  .booking-pay-states {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .booking-offer-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .booking-section,
@@ -1297,6 +1322,7 @@
 }
 
 .booking-offer-row .field {
+  min-width: 0;
   margin: 0;
 }
 
@@ -1358,6 +1384,9 @@
 }
 
 .booking-pay-step {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 6px 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm, 4px);
@@ -1366,6 +1395,7 @@
   font-size: 0.75rem;
   font-weight: 600;
   text-align: center;
+  overflow-wrap: anywhere;
 }
 
 .booking-pay-step.is-current {

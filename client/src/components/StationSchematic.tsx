@@ -233,6 +233,7 @@ export default function StationSchematic({
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [showNodeList, setShowNodeList] = useState<boolean>(false);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
     active: false,
     startX: 0,
@@ -260,7 +261,47 @@ export default function StationSchematic({
   const nodeById = useMemo(() => new Map(rawNodes.map((n) => [n.id, n])), [rawNodes]);
 
   const currentFloorObj = floors.find((f) => f.id === activeFloor) || floors[0];
-  const baseBox = useMemo(() => parseViewBox(currentFloorObj?.viewBox), [currentFloorObj?.viewBox]);
+  const floorNodes = useMemo(
+    () => rawNodes.filter((n) => n.floor === activeFloor),
+    [rawNodes, activeFloor]
+  );
+
+  const baseBox = useMemo(() => {
+    const parsed = parseViewBox(currentFloorObj?.viewBox);
+    if (floorNodes.length === 0) return parsed;
+    let minX = parsed.minX;
+    let minY = parsed.minY;
+    let maxX = parsed.minX + parsed.width;
+    let maxY = parsed.minY + parsed.height;
+    for (const n of floorNodes) {
+      minX = Math.min(minX, n.x - 75);
+      maxX = Math.max(maxX, n.x + 75);
+      minY = Math.min(minY, n.y - 50);
+      maxY = Math.max(maxY, n.y + 55);
+    }
+    return {
+      minX,
+      minY,
+      width: maxX - minX,
+      height: maxY - minY,
+    };
+  }, [currentFloorObj?.viewBox, floorNodes]);
+
+  const flippedLabelIds = useMemo(() => {
+    const flipped = new Set<string>();
+    const nonPlatform = floorNodes.filter((n) => n.type !== 'platform');
+    for (let i = 0; i < nonPlatform.length; i++) {
+      const a = nonPlatform[i];
+      if (flipped.has(a.id)) continue;
+      for (let j = i + 1; j < nonPlatform.length; j++) {
+        const b = nonPlatform[j];
+        if (Math.abs(a.x - b.x) < 110 && Math.abs(a.y - b.y) < 24) {
+          flipped.add(b.id);
+        }
+      }
+    }
+    return flipped;
+  }, [floorNodes]);
 
   const scaledViewBox = useMemo(() => {
     const w = baseBox.width / zoom;
@@ -271,11 +312,6 @@ export default function StationSchematic({
     const y = cy - h / 2;
     return `${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}`;
   }, [baseBox, zoom, pan]);
-
-  const floorNodes = useMemo(
-    () => rawNodes.filter((n) => n.floor === activeFloor),
-    [rawNodes, activeFloor]
-  );
 
   const archZones = useMemo(() => buildArchitecturalZones(floorNodes), [floorNodes]);
 
@@ -464,9 +500,21 @@ export default function StationSchematic({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current.active) return;
-    const dx = (dragRef.current.startX - e.clientX) / zoom;
-    const dy = (dragRef.current.startY - e.clientY) / zoom;
-    setPan({ x: dragRef.current.origX + dx, y: dragRef.current.origY + dy });
+    const rect = svgRef.current?.getBoundingClientRect();
+    const vbW = baseBox.width / zoom;
+    const vbH = baseBox.height / zoom;
+    const scale =
+      rect && rect.width > 0 && rect.height > 0
+        ? Math.max(vbW / rect.width, vbH / rect.height)
+        : 1 / zoom;
+    const dx = (dragRef.current.startX - e.clientX) * scale;
+    const dy = (dragRef.current.startY - e.clientY) * scale;
+    const maxPanX = baseBox.width * 0.5;
+    const maxPanY = baseBox.height * 0.5;
+    setPan({
+      x: Math.max(-maxPanX, Math.min(maxPanX, dragRef.current.origX + dx)),
+      y: Math.max(-maxPanY, Math.min(maxPanY, dragRef.current.origY + dy)),
+    });
   };
 
   const handlePointerUp = () => {
@@ -917,6 +965,7 @@ export default function StationSchematic({
         }}
       >
         <svg
+          ref={svgRef}
           viewBox={scaledViewBox}
           style={{
             display: 'block',
@@ -1315,7 +1364,13 @@ export default function StationSchematic({
                 {/* Node label */}
                 <text
                   x={node.x}
-                  y={node.type === 'platform' ? node.y + 4 : node.y + 21}
+                  y={
+                    node.type === 'platform'
+                      ? node.y + 4
+                      : flippedLabelIds.has(node.id)
+                      ? node.y - 15
+                      : node.y + 21
+                  }
                   textAnchor="middle"
                   fontSize={node.type === 'platform' ? 11 : 11}
                   fontWeight={isTarget || isStart || isOnRoute ? 700 : 600}
@@ -1331,18 +1386,46 @@ export default function StationSchematic({
                 </text>
 
                 {/* Target callout */}
-                {isTarget && (
-                  <text
-                    x={node.x}
-                    y={node.type === 'platform' ? node.y + 34 : node.y - 18}
-                    textAnchor="middle"
-                    fontSize="11.5"
-                    fontWeight="800"
-                    fill={TOKENS.warning}
-                  >
-                    {bookedCoach && bookedSeat ? `${bookedCoach} · ${bookedSeat}` : 'Target'}
-                  </text>
-                )}
+                {isTarget && (() => {
+                  const floorCenterY = baseBox.minY + baseBox.height / 2;
+                  const trackAbove = node.y <= floorCenterY;
+                  const targetY =
+                    node.type === 'platform'
+                      ? trackAbove
+                        ? node.y + 34
+                        : node.y - 24
+                      : flippedLabelIds.has(node.id)
+                      ? node.y + 24
+                      : node.y - 18;
+                  const labelText =
+                    bookedCoach && bookedSeat ? `${bookedCoach} · ${bookedSeat}` : 'Target';
+                  return (
+                    <g>
+                      {node.type === 'platform' && (
+                        <rect
+                          x={node.x - 42}
+                          y={targetY - 11}
+                          width={84}
+                          height={15}
+                          rx={4}
+                          fill={TOKENS.warningBg}
+                          stroke={TOKENS.warning}
+                          strokeWidth={0.8}
+                        />
+                      )}
+                      <text
+                        x={node.x}
+                        y={targetY}
+                        textAnchor="middle"
+                        fontSize="11.5"
+                        fontWeight="800"
+                        fill={TOKENS.warning}
+                      >
+                        {labelText}
+                      </text>
+                    </g>
+                  );
+                })()}
 
                 {/* User / Start callout */}
                 {isStart && !isTarget && (

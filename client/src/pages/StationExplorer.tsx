@@ -323,7 +323,7 @@ export default function StationExplorer({
           <h2 id="station-selector-heading" style={{ margin: 0 }}>
             Select station
           </h2>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
             <label htmlFor="station-picker-select" style={{ fontWeight: 600, fontSize: 13.5 }}>
               All corridor stations:
             </label>
@@ -333,6 +333,8 @@ export default function StationExplorer({
               onChange={(e) => handleSelectStation(e.target.value)}
               style={{
                 minHeight: 44,
+                minWidth: 0,
+                maxWidth: '100%',
                 padding: '0 12px',
                 borderRadius: 6,
                 border: `1px solid ${TOKENS.border}`,
@@ -732,7 +734,7 @@ export default function StationExplorer({
           </section>
 
           {/* Right Column: Floor-Aware Schematic + Platform/Coach Lookup */}
-          <div style={{ display: 'grid', gap: 16, minWidth: 0 }}>
+          <div className="travel-station-map" style={{ display: 'grid', gap: 16, minWidth: 0 }}>
             <StationSchematic
               stationData={stationData}
               routeData={routeData}

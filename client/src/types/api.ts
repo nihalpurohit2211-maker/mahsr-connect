@@ -562,7 +562,15 @@ export interface AlertPreferencesResponse {
   maskedPhone: string | null;
   eventTypes: string[];
   providerStatus: string;
-  smsLog: Array<{ id: string; eventType: string; message: string; status: string; createdAt: number }>;
+  smsLog: Array<{
+    id: string;
+    eventId?: string | null;
+    eventType: string;
+    maskedPhone?: string | null;
+    message: string;
+    status: string;
+    createdAt: number;
+  }>;
 }
 
 export interface ShareTokenResponse {

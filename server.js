@@ -2040,11 +2040,23 @@ app.post('/api/demo/events', (req, res) => {
       ]);
 
       // Simulated SMS log for consented phone alert preferences
+      const EVENT_ALIAS_MAP = {
+        close_lift: 'lift_closed',
+        make_connection_unavailable: 'connection_unavailable',
+        reminder: 'departure_in_30',
+        boarding: 'boarding_open',
+        arrive: 'arrival',
+      };
+      const canonicalAlertType = EVENT_ALIAS_MAP[effectiveType] || effectiveType;
       const prefs = dbGet('SELECT * FROM trip_alert_prefs WHERE tripId=? AND consent=1', [tripId]);
       if (prefs && prefs.maskedPhone) {
         let subscribed = [];
         try { subscribed = JSON.parse(prefs.eventTypes || '[]'); } catch (_) {}
-        if (subscribed.length === 0 || subscribed.includes(effectiveType)) {
+        if (
+          subscribed.length === 0 ||
+          subscribed.includes(effectiveType) ||
+          subscribed.includes(canonicalAlertType)
+        ) {
           const dupSms = eventId
             ? dbGet('SELECT id FROM simulated_sms_log WHERE tripId=? AND eventId=?', [tripId, String(eventId)])
             : null;
@@ -2570,7 +2582,7 @@ app.post('/api/trips/:id/alerts/preferences', (req, res) => {
         consent: false,
         maskedPhone: null,
         eventTypes,
-        providerStatus: 'simulated_local_only',
+        providerStatus: whatsapp.isConfigured() ? 'twilio-whatsapp' : 'simulated_local_only',
         disclaimer: 'Phone alerts opted out; stored number cleared.',
         updatedAt: now,
         smsLog: dbAll('SELECT id, tripId, eventId, eventType, maskedPhone, message, status, createdAt FROM simulated_sms_log WHERE tripId=? ORDER BY id DESC LIMIT 50', [id]),
@@ -2691,6 +2703,7 @@ app.post('/api/auth/otp/send', async (req, res) => {
       provider: delivery.provider,
       expiresInSeconds: Math.round(whatsapp.OTP_TTL_MS / 1000),
       ...(delivery.sent ? {} : { demoOtp: code }),
+      ...(!delivery.sent && delivery.error ? { fallbackReason: delivery.error } : {}),
     });
   } catch (err) {
     res.status(500).json({ error: 'failed to send OTP' });
