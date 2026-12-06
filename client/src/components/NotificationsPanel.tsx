@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { DEMO_SEQUENCE, useApp } from '../context/AppContext';
 import { useNotifications, type NotificationKind } from '../hooks/useNotifications';
 import Icon, { type IconName } from './Icon';
 
@@ -19,8 +20,24 @@ export interface NotificationsPanelProps {
 }
 
 export default function NotificationsPanel({ open, onClose, onNavigate }: NotificationsPanelProps) {
+  const { activeTripId, demoState } = useApp();
   const { notifications, unreadCount, markRead, markAllRead } = useNotifications();
   const panelRef = useRef<HTMLDivElement>(null);
+  const [autoPlay, setAutoPlay] = useState(false);
+  const [noBookingPrompt, setNoBookingPrompt] = useState(false);
+
+  useEffect(() => {
+    const onAutoPlayChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ autoPlay?: boolean }>).detail;
+      setAutoPlay(Boolean(detail?.autoPlay));
+    };
+    window.addEventListener('mahsr:demo-autoplay-changed', onAutoPlayChanged);
+    return () => window.removeEventListener('mahsr:demo-autoplay-changed', onAutoPlayChanged);
+  }, []);
+
+  useEffect(() => {
+    if (activeTripId) setNoBookingPrompt(false);
+  }, [activeTripId]);
 
   useEffect(() => {
     if (!open) return;
@@ -42,6 +59,16 @@ export default function NotificationsPanel({ open, onClose, onNavigate }: Notifi
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const sequenceComplete = demoState.stageIndex >= DEMO_SEQUENCE.length;
+
+  const handleFastForwardClick = () => {
+    if (!activeTripId) {
+      setNoBookingPrompt(true);
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('mahsr:demo-fast-forward', { detail: { action: 'toggle' } }));
+  };
 
   return (
     <div
@@ -66,6 +93,69 @@ export default function NotificationsPanel({ open, onClose, onNavigate }: Notifi
             <Icon name="close" size={16} />
           </button>
         </div>
+      </div>
+
+      <div
+        style={{
+          padding: '8px 12px',
+          borderBottom: '1px solid var(--border-soft, #E6ECF2)',
+          background: 'var(--bg, #F5F7FA)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '6px',
+        }}
+      >
+        <button
+          type="button"
+          className={autoPlay ? 'btn-outline' : 'btn'}
+          disabled={Boolean(activeTripId) && sequenceComplete}
+          onClick={handleFastForwardClick}
+          style={{
+            width: '100%',
+            minHeight: '44px',
+            borderRadius: '4px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '8px 12px',
+            fontSize: '13px',
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}>
+            <Icon name={autoPlay ? 'clock' : 'chevron-right'} size={16} />
+            {autoPlay ? 'Pause fast-forward' : 'Fast-forward demo journey'}
+          </span>
+          <small style={{ fontSize: '12px', opacity: 0.9 }}>
+            {demoState.stageIndex}/{DEMO_SEQUENCE.length}
+          </small>
+        </button>
+
+        {noBookingPrompt && !activeTripId && (
+          <div
+            role="note"
+            style={{
+              fontSize: '12.5px',
+              color: 'var(--text-muted, #53657B)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+            }}
+          >
+            <span>Book a demo trip first to stream live alerts.</span>
+            <button
+              type="button"
+              className="text-btn"
+              style={{ minHeight: '44px', fontWeight: 600, flexShrink: 0 }}
+              onClick={() => {
+                onClose();
+                onNavigate('/search');
+              }}
+            >
+              Book trip →
+            </button>
+          </div>
+        )}
       </div>
 
       <ul className="notifications-list">

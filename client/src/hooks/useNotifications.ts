@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { useLocalStorage } from './useLocalStorage';
-import type { TripEvent } from '../types/api';
+import type { TripEvent, TripSnapshot } from '../types/api';
 
 const READ_KEY = 'mahsr_read_notifications';
 const SYNC_EVENT = 'mahsr:notifications-changed';
@@ -24,34 +24,53 @@ export interface AppNotification {
   read: boolean;
 }
 
-function eventToNotification(event: TripEvent): AppNotification | null {
+function eventToNotification(event: TripEvent, trip: TripSnapshot | null): AppNotification | null {
   const time = event.serviceTime || '';
   const base = { id: `event-${event.id}`, time, read: false };
+  const firstLeg = trip?.legs?.[0];
+  const lastLeg = trip?.legs?.[trip.legs.length - 1];
+  const coach = firstLeg?.coach || 'C2';
+  const zone = trip?.zone || 'B';
+  const destinationName = lastLeg?.to === 'ADI' || !lastLeg?.to ? 'Ahmedabad' : lastLeg.to;
+
   switch (event.type) {
-    case 'platform_change':
+    case 'platform_change': {
+      const prevPlat = event.previous ?? '1';
+      const nextPlat = event.current ?? '2';
       return {
         ...base,
         kind: 'platform_change',
         title: 'Platform changed',
-        message: `Platform ${event.previous ?? '1'} → ${event.current ?? '2'}. Ticket, map and boarding zone now point to the new platform.`,
+        message: `Platform changed from ${prevPlat} → ${nextPlat}. Coach ${coach} is now in Zone ${zone}.`,
       };
-    case 'delay_minutes':
+    }
+    case 'delay_minutes': {
+      const mins = event.current ?? String(trip?.delayMinutes ?? 5);
       return {
         ...base,
         kind: 'delay',
-        title: 'Delay update',
-        message: `Train running ${event.current ?? '5'} minutes late. Arrival and onward connection estimates updated.`,
+        title: 'Predictive delay alert',
+        message: `Train delayed by +${mins} min — onward bus adjusted to 11:26 Local A2.`,
       };
-    case 'boarding_open':
-    case 'boarding':
+    }
     case 'departure_in_30':
     case 'reminder':
       return {
         ...base,
         kind: 'boarding',
-        title: 'Boarding update',
-        message: event.current || 'Proceed to your platform. Boarding is open.',
+        title: 'Departure in 30 minutes',
+        message: 'Your train departs in 30 minutes.',
       };
+    case 'boarding_open':
+    case 'boarding': {
+      const plat = trip?.platform ?? 1;
+      return {
+        ...base,
+        kind: 'boarding',
+        title: 'Boarding open',
+        message: `Proceed to Platform ${plat}, Gate 1.`,
+      };
+    }
     case 'close_lift':
     case 'lift_closed':
       return {
@@ -81,15 +100,15 @@ function eventToNotification(event: TripEvent): AppNotification | null {
         ...base,
         kind: 'arrival',
         title: 'Destination approaching',
-        message: 'Ahmedabad is next. Prepare for Exit 2, Bay B.',
+        message: `Your destination ${destinationName} is approaching.`,
       };
     case 'arrive':
     case 'arrival':
       return {
         ...base,
         kind: 'arrival',
-        title: 'You have arrived',
-        message: 'Welcome to Ahmedabad. Follow signs to Exit 2, Bay B.',
+        title: `Arrived at ${destinationName}`,
+        message: `Arrived at ${destinationName} (Exit 2, Bay B). Onward Rapido / Local A2 ready.`,
       };
     case 'board':
       return {
@@ -103,9 +122,39 @@ function eventToNotification(event: TripEvent): AppNotification | null {
         ...base,
         kind: 'info',
         title: 'Journey update',
-        message: `${event.type}${event.current ? `: ${event.current}` : ''}`,
+        message: event.message || `${event.type}${event.current ? `: ${event.current}` : ''}`,
       };
   }
+}
+
+function buildBookingNotifications(trip: TripSnapshot | null, activeTripId: string | null): Omit<AppNotification, 'read'>[] {
+  const tripKey = trip?.tripId || activeTripId;
+  if (!tripKey || !trip) return [];
+
+  const firstLeg = trip.legs?.[0];
+  const lastLeg = trip.legs?.[trip.legs.length - 1];
+  const from = firstLeg?.from || firstLeg?.fromStation || 'BSR';
+  const to = lastLeg?.to || lastLeg?.toStation || 'ADI';
+  const coach = firstLeg?.coach || 'C2';
+  const seat = firstLeg?.seat || '14';
+  const ticketRef = trip.bookingId || tripKey;
+
+  return [
+    {
+      id: `feeder-pickup-${tripKey}`,
+      kind: 'connection',
+      title: 'Feeder pickup reminder',
+      message: 'Rapido / Local feeder pickup to Boisar leaves at 07:49',
+      time: '07:49',
+    },
+    {
+      id: `booking-confirmed-${tripKey}`,
+      kind: 'info',
+      title: 'Booking confirmed',
+      message: `Ticket ${ticketRef} confirmed (${from} → ${to}, Coach ${coach} Seat ${seat}).`,
+      time: trip.clock || '07:35',
+    },
+  ];
 }
 
 const WELCOME_NOTIFICATIONS: Omit<AppNotification, 'read'>[] = [
@@ -133,7 +182,7 @@ const WELCOME_NOTIFICATIONS: Omit<AppNotification, 'read'>[] = [
 ];
 
 export function useNotifications() {
-  const { tripEvents } = useApp();
+  const { tripEvents, trip, activeTripId } = useApp();
   const [readIds, setReadIds] = useLocalStorage<string[]>(READ_KEY, []);
 
   useEffect(() => {
@@ -152,36 +201,48 @@ export function useNotifications() {
   const notifications = useMemo<AppNotification[]>(() => {
     const eventNotifications = [...(tripEvents || [])]
       .sort((a, b) => b.id - a.id)
-      .map(eventToNotification)
+      .map((event) => eventToNotification(event, trip))
       .filter((item): item is AppNotification => Boolean(item));
 
-    const staticNotifications = WELCOME_NOTIFICATIONS.map((item) => ({
-      ...item,
-      read: readIds.includes(item.id),
-    }));
+    const bookingNotifications = buildBookingNotifications(trip, activeTripId);
 
-    const list = eventNotifications.map((item) => ({
-      ...item,
-      read: readIds.includes(item.id),
-    }));
+    const rawList: Omit<AppNotification, 'read'>[] = [
+      ...eventNotifications,
+      ...bookingNotifications,
+      ...WELCOME_NOTIFICATIONS,
+    ];
 
-    // Always keep the useful first-run tips at the bottom of the list.
-    return [...list, ...staticNotifications];
-  }, [tripEvents, readIds]);
+    const seen = new Set<string>();
+    const deduped: AppNotification[] = [];
+    for (const item of rawList) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      deduped.push({
+        ...item,
+        read: readIds.includes(item.id),
+      });
+    }
 
-  const unreadCount = notifications.filter((item) => !item.read).length;
+    return deduped;
+  }, [tripEvents, trip, activeTripId, readIds]);
+
+  const unreadCount = useMemo(
+    () => notifications.filter((item) => !item.read).length,
+    [notifications]
+  );
 
   // Persist synchronously before notifying other hook instances. The storage
   // effect in useLocalStorage runs after render, so dispatching first made
   // listeners read the stale value and undo "mark all read" / "reset".
   const persistReadIds = useCallback(
     (next: string[]) => {
+      const unique = Array.from(new Set(next));
       try {
-        localStorage.setItem(READ_KEY, JSON.stringify(next));
+        localStorage.setItem(READ_KEY, JSON.stringify(unique));
       } catch {
         // ignore storage errors
       }
-      setReadIds(next);
+      setReadIds(unique);
       window.dispatchEvent(new Event(SYNC_EVENT));
     },
     [setReadIds]
