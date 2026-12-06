@@ -7,30 +7,86 @@ export interface LoginProps {
   navigate: (to: string) => void;
 }
 
+const DEMO_ADDRESS_KEY = 'mahsr_demo_address';
+
 const PRESET_ACCOUNTS = [
-  { name: 'Aarav Mehta', email: 'aarav.mehta@gmail.com', note: 'Sample account · starts with one prebooked journey' },
-  { name: 'Priya Sharma', email: 'priya.sharma@gmail.com', note: 'Starts with an empty dashboard · Surat–Ahmedabad' },
-  { name: 'Rohan Desai', email: 'rohan.desai@gmail.com', note: 'Starts with an empty dashboard · business traveller' },
+  {
+    name: 'Aarav Mehta',
+    email: 'aarav.mehta@gmail.com',
+    address: '14, Tarapur Rd, Boisar West, Palghar 401501',
+    note: 'Sample account · starts with one prebooked journey',
+  },
+  {
+    name: 'Priya Sharma',
+    email: 'priya.sharma@gmail.com',
+    address: 'B-204, Navrangpura, Ahmedabad 380009',
+    note: 'Starts with an empty dashboard · Surat–Ahmedabad',
+  },
+  {
+    name: 'Rohan Desai',
+    email: 'rohan.desai@gmail.com',
+    address: '702, Bandra Kurla Complex, Mumbai 400051',
+    note: 'Starts with an empty dashboard · business traveller',
+  },
 ];
+
+function readSavedDemoAddress(): string {
+  try {
+    return localStorage.getItem(DEMO_ADDRESS_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function persistDemoAddress(address?: string): string | undefined {
+  const trimmed = address?.trim();
+  try {
+    if (trimmed) {
+      localStorage.setItem(DEMO_ADDRESS_KEY, trimmed);
+    } else {
+      localStorage.removeItem(DEMO_ADDRESS_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return trimmed || undefined;
+}
 
 export default function Login({ navigate }: LoginProps) {
   const { user, signInDemoGoogle, signOut, activeTripId } = useApp();
   const [customName, setCustomName] = useState('');
   const [customEmail, setCustomEmail] = useState('');
+  const [customAddress, setCustomAddress] = useState('');
 
   const params = new URLSearchParams(window.location.search);
   const returnTo = params.get('next') || (activeTripId ? `/trip/${activeTripId}` : '/search');
+  const savedAddress =
+    (user as { address?: string } | null)?.address || (user ? readSavedDemoAddress() : '');
 
-  const handlePreset = (name: string, email: string) => {
-    signInDemoGoogle({ name, email });
+  const signInWithProfile = (name: string, email: string, address?: string) => {
+    const cleanAddress = persistDemoAddress(address);
+    const profile: { name: string; email: string; picture?: string; address?: string } = {
+      name,
+      email,
+      ...(cleanAddress ? { address: cleanAddress } : {}),
+    };
+    signInDemoGoogle(profile);
     navigate(returnTo);
+  };
+
+  const handlePreset = (name: string, email: string, address: string) => {
+    signInWithProfile(name, email, address);
   };
 
   const handleCustomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!customName.trim() || !customEmail.trim()) return;
-    signInDemoGoogle({ name: customName.trim(), email: customEmail.trim() });
-    navigate(returnTo);
+    signInWithProfile(customName.trim(), customEmail.trim(), customAddress);
+  };
+
+  const handleSignOut = () => {
+    persistDemoAddress(undefined);
+    signOut();
   };
 
   return (
@@ -55,6 +111,11 @@ export default function Login({ navigate }: LoginProps) {
               <div>
                 <h2 id="login-account-title">{user.name}</h2>
                 <p>{user.email} · Local Demo Profile</p>
+                {savedAddress && (
+                  <p>
+                    <Icon name="location" size={14} /> <strong>Home / Pickup:</strong> {savedAddress}
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -62,7 +123,7 @@ export default function Login({ navigate }: LoginProps) {
             <button type="button" className="btn" onClick={() => navigate(returnTo)}>
               Continue to app
             </button>
-            <button type="button" className="btn-outline" onClick={signOut}>
+            <button type="button" className="btn-outline" onClick={handleSignOut}>
               Sign out
             </button>
           </div>
@@ -79,7 +140,7 @@ export default function Login({ navigate }: LoginProps) {
                   key={account.email}
                   type="button"
                   className="booking-choice booking-account"
-                  onClick={() => handlePreset(account.name, account.email)}
+                  onClick={() => handlePreset(account.name, account.email, account.address)}
                 >
                   <span className="booking-avatar" aria-hidden="true">
                     {account.name.split(' ').map((part) => part[0]).join('')}
@@ -87,6 +148,7 @@ export default function Login({ navigate }: LoginProps) {
                   <span className="booking-account-copy">
                     <strong>{account.name}</strong>
                     <small>{account.email}</small>
+                    <small>{account.address}</small>
                     <small>{account.note}</small>
                   </span>
                   <span className="booking-account-action">Sign in</span>
@@ -119,6 +181,17 @@ export default function Login({ navigate }: LoginProps) {
                 value={customEmail}
                 required
                 onChange={(event) => setCustomEmail(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="login-address">Home / Pickup address (optional)</label>
+              <input
+                id="login-address"
+                type="text"
+                autoComplete="street-address"
+                placeholder="e.g. 14, Tarapur Rd, Boisar West, Palghar 401501"
+                value={customAddress}
+                onChange={(event) => setCustomAddress(event.target.value)}
               />
             </div>
             <button type="submit" className="btn" disabled={!customName.trim() || !customEmail.trim()}>
