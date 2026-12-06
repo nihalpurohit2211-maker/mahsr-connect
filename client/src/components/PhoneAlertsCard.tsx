@@ -56,6 +56,12 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
   const [consent, setConsent] = useState(false);
   const [phoneInput, setPhoneInput] = useState('');
   const [editingPhone, setEditingPhone] = useState(false);
+  const [waProvider, setWaProvider] = useState<'twilio-whatsapp' | 'simulated'>('simulated');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpVerified, setOtpVerified] = useState(false);
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpNotice, setOtpNotice] = useState<string | null>(null);
   const [selectedEvents, setSelectedEvents] = useState<string[]>([
     'platform_change',
     'delay_minutes',
@@ -199,13 +205,18 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
           }}
         >
           <Icon name="info" size={14} />
-          Simulated SMS only
+          {waProvider === 'twilio-whatsapp' || prefs?.providerStatus === 'twilio-whatsapp'
+            ? 'Twilio WhatsApp Sandbox'
+            : 'Simulated WhatsApp/SMS'}
         </span>
       </div>
 
       <p style={{ margin: '0 0 12px', fontSize: '0.88rem', color: 'var(--muted)' }}>
-        Opt in to receive simulated SMS notifications for trip <strong>{tripId}</strong>. No live
-        carrier SMS is sent in this demo environment.
+        Opt in to receive{' '}
+        {waProvider === 'twilio-whatsapp'
+          ? 'live WhatsApp Sandbox'
+          : 'simulated WhatsApp/SMS'}{' '}
+        notifications for trip <strong>{tripId}</strong>.
       </p>
 
       {loading ? (
@@ -330,7 +341,88 @@ export default function PhoneAlertsCard({ tripId }: PhoneAlertsCardProps) {
                     Cancel
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="btn-outline"
+                  disabled={!consent || otpBusy || !phoneInput.trim()}
+                  style={{ minHeight: '44px', borderRadius: 'var(--radius-sm)' }}
+                  onClick={async () => {
+                    const check = validatePhoneInput(phoneInput);
+                    if (!check.valid) {
+                      setError(check.error || 'Enter a valid mobile number first.');
+                      return;
+                    }
+                    setError(null);
+                    setOtpBusy(true);
+                    setOtpNotice(null);
+                    try {
+                      const res = await api.sendOtp(phoneInput.trim());
+                      setWaProvider(res.provider === 'twilio-whatsapp' ? 'twilio-whatsapp' : 'simulated');
+                      setOtpSent(true);
+                      setOtpVerified(false);
+                      setOtpNotice(
+                        res.demoOtp
+                          ? `Simulated OTP sent to ${res.maskedPhone} (demo code: ${res.demoOtp}).`
+                          : `WhatsApp OTP sent to ${res.maskedPhone}.`
+                      );
+                    } catch (err: unknown) {
+                      setError(err instanceof Error ? err.message : 'Failed to send OTP.');
+                    } finally {
+                      setOtpBusy(false);
+                    }
+                  }}
+                >
+                  {otpBusy ? 'Sending…' : 'Send WhatsApp OTP'}
+                </button>
               </div>
+              {otpSent && !otpVerified && (
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px', alignItems: 'center' }}>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder="6-digit OTP"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value)}
+                    aria-label="6-digit WhatsApp OTP code"
+                    style={{
+                      width: '140px',
+                      minHeight: '40px',
+                      padding: '6px 10px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-strong)',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={otpBusy || otpCode.trim().length !== 6}
+                    style={{ minHeight: '40px' }}
+                    onClick={async () => {
+                      setError(null);
+                      setOtpBusy(true);
+                      try {
+                        const res = await api.verifyOtp(phoneInput.trim(), otpCode.trim());
+                        if (res.verified) {
+                          setOtpVerified(true);
+                          setOtpNotice(`WhatsApp number ${res.maskedPhone} verified.`);
+                        }
+                      } catch (err: unknown) {
+                        setError(err instanceof Error ? err.message : 'OTP verification failed.');
+                      } finally {
+                        setOtpBusy(false);
+                      }
+                    }}
+                  >
+                    Verify OTP
+                  </button>
+                </div>
+              )}
+              {otpNotice && (
+                <p style={{ margin: '6px 0 0', fontSize: '0.84rem', color: otpVerified ? 'var(--success, #16764B)' : 'var(--muted)' }}>
+                  {otpNotice}
+                </p>
+              )}
             </div>
           )}
 

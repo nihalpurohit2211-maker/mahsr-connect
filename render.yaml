@@ -13,5 +13,13 @@ services:
         sync: false
       - key: SARVAM_API_KEY
         sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_WHATSAPP_FROM
+        sync: false
+      - key: TWILIO_SANDBOX_JOIN_CODE
+        sync: false
       - key: QR_SECRET
         generateValue: true

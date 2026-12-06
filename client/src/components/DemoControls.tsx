@@ -302,6 +302,32 @@ export default function DemoControls({ tripId: propTripId, navigate }: DemoContr
         <span>{open ? 'Hide demo' : autoPlay ? 'Auto-playing' : tripId ? 'Demo live' : 'Demo'}</span>
       </button>
 
+      <button
+        type="button"
+        className="btn-outline"
+        disabled={busy}
+        onClick={async () => {
+          if (busy) return;
+          setBusy(true);
+          setAutoPlay(false);
+          setMessage('');
+          try {
+            await demoActions.resetDemo();
+            setConfirmReset(false);
+            setMessage('Demo & database reset to initial state.');
+          } catch (e: unknown) {
+            setMessage('Reset failed: ' + (e instanceof Error ? e.message : String(e)));
+          } finally {
+            setBusy(false);
+          }
+        }}
+        aria-label="Reset demo and database state"
+        title="Reset demo and database state"
+        style={{ minHeight: 36, padding: '0 10px', fontSize: 12.5, fontWeight: 650 }}
+      >
+        Reset
+      </button>
+
       {open && (
         <section
           ref={drawerRef}

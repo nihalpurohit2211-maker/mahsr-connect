@@ -276,6 +276,21 @@ function check(label, cond, extra) {
   const badCase = await req('/api/support/cases', 'POST', { category: 'invalid_cat', description: 'hi' });
   check('invalid support category returns 400', badCase.status === 400);
 
+  // 10. WhatsApp Sandbox status, OTP send/verify & demo reset
+  const waStatus = await req('/api/whatsapp/status', 'GET');
+  check('whatsapp status 200', waStatus.status === 200 && JSON.parse(waStatus.body).provider === 'simulated');
+  const otpBadPhone = await req('/api/auth/otp/send', 'POST', { phone: '123' });
+  check('otp send invalid phone 400', otpBadPhone.status === 400);
+  const otpSend = await req('/api/auth/otp/send', 'POST', { phone: '+919876543210' });
+  const otpSendJson = JSON.parse(otpSend.body);
+  check('otp send 200 with demoOtp', otpSend.status === 200 && otpSendJson.ok === true && /^\d{6}$/.test(otpSendJson.demoOtp || ''));
+  const otpWrong = await req('/api/auth/otp/verify', 'POST', { phone: '+919876543210', code: '000000' });
+  check('otp wrong code rejected 401', otpWrong.status === 401 || otpSendJson.demoOtp === '000000');
+  const otpOk = await req('/api/auth/otp/verify', 'POST', { phone: '+919876543210', code: otpSendJson.demoOtp });
+  check('otp verify 200', otpOk.status === 200 && JSON.parse(otpOk.body).verified === true);
+  const resetRes = await req('/api/demo/reset', 'POST', {});
+  check('demo reset 200', resetRes.status === 200 && JSON.parse(resetRes.body).ok === true);
+
   console.log(`\nT02 backend tests: ${fails === 0 ? 'ALL PASS' : fails + ' FAILED'}`);
   process.exit(fails === 0 ? 0 : 1);
 })();

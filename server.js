@@ -35,6 +35,7 @@ const stationRegistry = require('./data/stations');
 const stationGraph = require('./server/stations/graphEngine');
 const dbNeon = require('./server/db-neon');
 const sarvam = require('./server/sarvam');
+const whatsapp = require('./server/whatsapp');
 
 const { hhmmToMinutes, minutesToHhmm } = provider;
 
@@ -237,6 +238,14 @@ function createTables() {
       message TEXT,
       status TEXT,
       createdAt INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS otp_challenges (
+      phoneE164 TEXT PRIMARY KEY,
+      codeHash TEXT NOT NULL,
+      expiresAt INTEGER NOT NULL,
+      verifiedAt INTEGER,
+      attempts INTEGER DEFAULT 0,
+      createdAt INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS trip_shares (
       token TEXT PRIMARY KEY,
@@ -2040,6 +2049,10 @@ app.post('/api/demo/events', (req, res) => {
             ? dbGet('SELECT id FROM simulated_sms_log WHERE tripId=? AND eventId=?', [tripId, String(eventId)])
             : null;
           if (!dupSms) {
+            const msgText = `[MAHSR Connect] ${eventMessage}`;
+            if (prefs.phoneE164 && whatsapp.isConfigured()) {
+              void whatsapp.sendWhatsAppMessage(prefs.phoneE164, msgText);
+            }
             db.prepare(
               'INSERT INTO simulated_sms_log (tripId, eventId, eventType, maskedPhone, message, status, createdAt) VALUES (?,?,?,?,?,?,?)'
             ).run([
@@ -2048,7 +2061,7 @@ app.post('/api/demo/events', (req, res) => {
               effectiveType,
               prefs.maskedPhone,
               `[MAHSR Demo] ${eventMessage}`,
-              'simulated_sent',
+              whatsapp.isConfigured() ? 'whatsapp_dispatched' : 'simulated_sent',
               now,
             ]);
           }
@@ -2083,7 +2096,7 @@ app.post('/api/demo/reset', (req, res) => {
     const tables = [
       'services', 'service_stops', 'segment_fares', 'seat_occupancy', 'holds', 'bookings',
       'booking_legs', 'trip_state', 'alerts', 'demo_state', 'meta',
-      'trip_alert_prefs', 'simulated_sms_log', 'trip_shares', 'trip_services', 'support_cases', 'offer_uses',
+      'trip_alert_prefs', 'simulated_sms_log', 'otp_challenges', 'trip_shares', 'trip_services', 'support_cases', 'offer_uses',
     ];
     for (const t of tables) db.exec(`DELETE FROM ${t}`);
     alertPrefRateLimit.clear();
@@ -2505,8 +2518,10 @@ app.get('/api/trips/:id/alerts/preferences', (req, res) => {
       consent: Boolean(prefs && prefs.consent === 1),
       maskedPhone: (prefs && prefs.maskedPhone) || null,
       eventTypes,
-      providerStatus: 'simulated_local_only',
-      disclaimer: 'Simulated SMS log only; no live SMS carrier integration.',
+      providerStatus: whatsapp.isConfigured() ? 'twilio-whatsapp' : 'simulated_local_only',
+      disclaimer: whatsapp.isConfigured()
+        ? 'Twilio WhatsApp Sandbox active; alerts also mirrored to local log.'
+        : 'Simulated SMS log only; configure TWILIO_* env vars for live WhatsApp Sandbox.',
       updatedAt: (prefs && prefs.updatedAt) || null,
       smsLog,
     });
@@ -2588,6 +2603,11 @@ app.post('/api/trips/:id/alerts/preferences', (req, res) => {
       'INSERT OR REPLACE INTO trip_alert_prefs (tripId, consent, phoneE164, maskedPhone, eventTypes, updatedAt) VALUES (?,?,?,?,?,?)'
     ).run([id, 1, normalized, masked, JSON.stringify(eventTypes), now]);
 
+    const optInMsg = `[MAHSR Connect] Alerts enabled for trip ${id} (${eventTypes.join(', ')}).`;
+    if (whatsapp.isConfigured()) {
+      void whatsapp.sendWhatsAppMessage(normalized, optInMsg);
+    }
+
     db.prepare(
       'INSERT INTO simulated_sms_log (tripId, eventId, eventType, maskedPhone, message, status, createdAt) VALUES (?,?,?,?,?,?,?)'
     ).run([
@@ -2596,7 +2616,7 @@ app.post('/api/trips/:id/alerts/preferences', (req, res) => {
       'opt_in_confirmation',
       masked,
       `[MAHSR Demo] Alerts enabled for trip ${id} (${eventTypes.join(', ')}).`,
-      'simulated_sent',
+      whatsapp.isConfigured() ? 'whatsapp_dispatched' : 'simulated_sent',
       now,
     ]);
 
@@ -2610,13 +2630,112 @@ app.post('/api/trips/:id/alerts/preferences', (req, res) => {
       consent: true,
       maskedPhone: masked,
       eventTypes,
-      providerStatus: 'simulated_local_only',
-      disclaimer: 'Simulated SMS log only; no live SMS carrier integration.',
+      providerStatus: whatsapp.isConfigured() ? 'twilio-whatsapp' : 'simulated_local_only',
+      disclaimer: whatsapp.isConfigured()
+        ? 'Twilio WhatsApp Sandbox active; alerts also mirrored to local log.'
+        : 'Simulated SMS log only; configure TWILIO_* env vars for live WhatsApp Sandbox.',
       updatedAt: now,
       smsLog,
     });
   } catch (_) {
     res.status(500).json({ error: 'failed to update alert preferences' });
+  }
+});
+
+// WhatsApp Sandbox status & OTP verification endpoints
+app.get('/api/whatsapp/status', (req, res) => {
+  res.json(whatsapp.getWhatsAppStatus());
+});
+
+app.post('/api/auth/otp/send', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const phoneCheck = servicesDomain.normalizeAndValidatePhone(body.phone || body.phoneE164 || '');
+    if (!phoneCheck.valid) {
+      return res.status(400).json({ error: phoneCheck.error || 'invalid phone number; use E.164 format like +919876543210' });
+    }
+    const normalized = phoneCheck.normalized;
+    const masked = phoneCheck.masked;
+    if (!checkAlertPrefRateLimit(`otp:${normalized}`)) {
+      return res.status(429).json({ error: 'rate limit exceeded; please try again shortly' });
+    }
+
+    const now = Date.now();
+    const code = whatsapp.generateOtpCode();
+    const codeHash = whatsapp.hashOtp(normalized, code);
+    const expiresAt = now + whatsapp.OTP_TTL_MS;
+
+    db.prepare(
+      'INSERT OR REPLACE INTO otp_challenges (phoneE164, codeHash, expiresAt, verifiedAt, attempts, createdAt) VALUES (?,?,?,NULL,0,?)'
+    ).run([normalized, codeHash, expiresAt, now]);
+
+    const msg = `Your MAHSR Connect verification code is ${code}. Valid for 10 minutes.`;
+    const delivery = await whatsapp.sendWhatsAppMessage(normalized, msg);
+
+    db.prepare(
+      'INSERT INTO simulated_sms_log (tripId, eventId, eventType, maskedPhone, message, status, createdAt) VALUES (?,?,?,?,?,?,?)'
+    ).run([
+      'otp_auth',
+      `otp_${now}`,
+      'otp_verification',
+      masked,
+      delivery.sent ? `[WhatsApp OTP dispatched]` : `[MAHSR Demo OTP] Verification code: ${code}`,
+      delivery.sent ? 'whatsapp_dispatched' : 'simulated_sent',
+      now,
+    ]);
+    saveDb();
+
+    res.json({
+      ok: true,
+      maskedPhone: masked,
+      provider: delivery.provider,
+      expiresInSeconds: Math.round(whatsapp.OTP_TTL_MS / 1000),
+      ...(delivery.sent ? {} : { demoOtp: code }),
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'failed to send OTP' });
+  }
+});
+
+app.post('/api/auth/otp/verify', (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const phoneCheck = servicesDomain.normalizeAndValidatePhone(body.phone || body.phoneE164 || '');
+    const code = String(body.code || '').trim();
+    if (!phoneCheck.valid || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'valid phone and 6-digit code are required' });
+    }
+    const normalized = phoneCheck.normalized;
+
+    const row = dbGet('SELECT * FROM otp_challenges WHERE phoneE164=?', [normalized]);
+    if (!row) {
+      return res.status(404).json({ error: 'no active OTP found for this phone' });
+    }
+    const now = Date.now();
+    if (now > row.expiresAt) {
+      return res.status(410).json({ error: 'OTP expired; please request a new code' });
+    }
+    if ((row.attempts || 0) >= 5) {
+      return res.status(429).json({ error: 'too many failed attempts; request a new OTP' });
+    }
+
+    const expectedHash = whatsapp.hashOtp(normalized, code);
+    if (expectedHash !== row.codeHash) {
+      db.prepare('UPDATE otp_challenges SET attempts = attempts + 1 WHERE phoneE164=?').run([normalized]);
+      saveDb();
+      return res.status(401).json({ error: 'incorrect OTP code' });
+    }
+
+    db.prepare('UPDATE otp_challenges SET verifiedAt=? WHERE phoneE164=?').run([now, normalized]);
+    saveDb();
+    res.json({
+      ok: true,
+      verified: true,
+      maskedPhone: phoneCheck.masked,
+      verifiedAt: now,
+    });
+  } catch (_) {
+    res.status(500).json({ error: 'failed to verify OTP' });
   }
 });
 

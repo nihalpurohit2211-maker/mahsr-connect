@@ -159,6 +159,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  whatsappStatus: () =>
+    requestJson<{ configured: boolean; provider: string; sandboxFrom: string | null; joinCode: string | null }>(
+      '/api/whatsapp/status'
+    ),
+  sendOtp: (phone: string) =>
+    requestJson<{ ok: boolean; maskedPhone: string; provider: string; expiresInSeconds: number; demoOtp?: string }>(
+      '/api/auth/otp/send',
+      {
+        method: 'POST',
+        body: JSON.stringify({ phone }),
+      }
+    ),
+  verifyOtp: (phone: string, code: string) =>
+    requestJson<{ ok: boolean; verified: boolean; maskedPhone: string; verifiedAt: number }>(
+      '/api/auth/otp/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify({ phone, code }),
+      }
+    ),
 };
 
 export * from '../types/api';
