@@ -1,20 +1,24 @@
 import { useMemo, useState } from 'react';
+import { useApp } from '../context/AppContext';
 import { useNotifications, type NotificationKind } from '../hooks/useNotifications';
-import EmptyState from '../components/EmptyState';
+import Icon, { type IconName } from '../components/Icon';
+import PhoneAlertsCard from '../components/PhoneAlertsCard';
+import ShareOfflineCard from '../components/ShareOfflineCard';
 
-const KIND_ICON: Record<NotificationKind, string> = {
-  platform_change: '🔄',
-  delay: '⏱️',
-  boarding: '🚉',
-  arrival: '📍',
-  step_free: '♿',
-  connection: '🧭',
-  info: '💡',
+const KIND_ICON: Record<NotificationKind, IconName> = {
+  platform_change: 'route',
+  delay: 'clock',
+  boarding: 'train',
+  arrival: 'location',
+  step_free: 'lift',
+  connection: 'route',
+  info: 'info',
 };
 
 type Filter = 'all' | 'unread';
 
 export default function Notifications({ navigate }: { navigate: (to: string) => void }) {
+  const { activeTripId, trip } = useApp();
   const { notifications, unreadCount, markRead, markAllRead, clearReadState } = useNotifications();
   const [filter, setFilter] = useState<Filter>('all');
 
@@ -85,23 +89,30 @@ export default function Notifications({ navigate }: { navigate: (to: string) => 
       </div>
 
       {visible.length === 0 ? (
-        <EmptyState
-          icon={filter === 'unread' ? '✅' : '🔔'}
-          title={filter === 'unread' ? 'Nothing unread' : 'No notifications yet'}
-          message={
-            filter === 'unread'
+        <div className="empty-state">
+          <span className="empty-state-icon" aria-hidden="true">
+            <Icon name={filter === 'unread' ? 'check' : 'bell'} size={28} />
+          </span>
+          <h3>{filter === 'unread' ? 'Nothing unread' : 'No notifications yet'}</h3>
+          <p>
+            {filter === 'unread'
               ? 'You are all caught up. Switch to All to review earlier updates.'
-              : 'Start a sample journey and live events will show up here as they happen.'
-          }
-          actionLabel={filter === 'unread' ? 'Show all notifications' : 'Find a train'}
-          onAction={() => (filter === 'unread' ? setFilter('all') : navigate('/search'))}
-        />
+              : 'Start a sample journey and live events will show up here as they happen.'}
+          </p>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => (filter === 'unread' ? setFilter('all') : navigate('/search'))}
+          >
+            {filter === 'unread' ? 'Show all notifications' : 'Find a train'}
+          </button>
+        </div>
       ) : (
         <ul className="notification-feed">
           {visible.map((item) => (
             <li key={item.id} className={`notification-feed-item${item.read ? ' is-read' : ''}`}>
               <span className={`notification-feed-icon kind-${item.kind}`} aria-hidden="true">
-                {KIND_ICON[item.kind]}
+                <Icon name={KIND_ICON[item.kind]} size={20} />
               </span>
               <div className="notification-feed-copy">
                 <strong>{item.title}</strong>
@@ -122,6 +133,20 @@ export default function Notifications({ navigate }: { navigate: (to: string) => 
             </li>
           ))}
         </ul>
+      )}
+
+      {activeTripId && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+            gap: '16px',
+            marginTop: '24px',
+          }}
+        >
+          <PhoneAlertsCard tripId={activeTripId} />
+          <ShareOfflineCard tripId={activeTripId} trip={trip} />
+        </div>
       )}
     </div>
   );
