@@ -11,5 +11,7 @@ services:
         sync: false
       - key: NVIDIA_API_KEY
         sync: false
+      - key: SARVAM_API_KEY
+        sync: false
       - key: QR_SECRET
         generateValue: true
