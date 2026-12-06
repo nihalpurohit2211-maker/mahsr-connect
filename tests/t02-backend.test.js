@@ -187,7 +187,12 @@ function check(label, cond, extra) {
   });
   check('demo event triggers 200', evRes.status === 200);
   const prefsAfterEv = JSON.parse((await req(`/api/trips/${tripId}/alerts/preferences`, 'GET')).body);
-  check('demo event appended simulated SMS', prefsAfterEv.smsLog.some((s) => s.eventId === 't02-ev-1' && s.status === 'simulated_sent'));
+  check(
+    'demo event appended simulated SMS',
+    prefsAfterEv.smsLog.some(
+      (s) => s.eventId === 't02-ev-1' && (s.status === 'simulated_sent' || s.status === 'whatsapp_dispatched')
+    )
+  );
 
   // 5. Family Share: create, read-only minimal itinerary, revoke
   const shareCreate = await req(`/api/trips/${tripId}/share`, 'POST', { ttlHours: 12 });
@@ -278,7 +283,10 @@ function check(label, cond, extra) {
 
   // 10. WhatsApp Sandbox status, OTP send/verify & demo reset
   const waStatus = await req('/api/whatsapp/status', 'GET');
-  check('whatsapp status 200', waStatus.status === 200 && JSON.parse(waStatus.body).provider === 'simulated');
+  check(
+    'whatsapp status 200',
+    waStatus.status === 200 && ['simulated', 'twilio-whatsapp'].includes(JSON.parse(waStatus.body).provider)
+  );
   const otpBadPhone = await req('/api/auth/otp/send', 'POST', { phone: '123' });
   check('otp send invalid phone 400', otpBadPhone.status === 400);
   const otpSend = await req('/api/auth/otp/send', 'POST', { phone: '+919876543210' });

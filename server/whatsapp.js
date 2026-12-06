@@ -46,7 +46,17 @@ async function sendWhatsAppMessage(phoneE164, body) {
   const to = phoneE164.startsWith('whatsapp:') ? phoneE164 : `whatsapp:${phoneE164}`;
 
   const auth = Buffer.from(`${sid}:${token}`).toString('base64');
-  const form = new URLSearchParams({ From: from, To: to, Body: String(body) });
+  const contentSid = (process.env.TWILIO_CONTENT_SID || '').trim();
+  const form = new URLSearchParams(
+    contentSid
+      ? {
+          From: from,
+          To: to,
+          ContentSid: contentSid,
+          ContentVariables: JSON.stringify({ '1': String(body), '2': 'MAHSR Connect' }),
+        }
+      : { From: from, To: to, Body: String(body) }
+  );
 
   try {
     const resp = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
