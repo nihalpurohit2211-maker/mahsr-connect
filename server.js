@@ -2792,7 +2792,18 @@ app.post('/api/trips/:id/alternatives', (req, res) => {
   }
 });
 
-// Passenger services: meals, simulated insurance, assistance, lost & found
+// Passenger services: standalone catalog + trip-scoped meals, simulated insurance, assistance, lost & found
+app.get('/api/services/catalog', (req, res) => {
+  res.json({
+    meals: servicesDomain.MEALS_MENU,
+    insurance: servicesDomain.SIMULATED_INSURANCE_PLAN,
+    luggage: servicesDomain.LUGGAGE_GUIDANCE,
+    luggageGuidance: servicesDomain.LUGGAGE_GUIDANCE,
+    localTransport: [],
+    officialLinks: servicesDomain.OFFICIAL_SUPPORT_LINKS,
+  });
+});
+
 app.get('/api/trips/:id/services', (req, res) => {
   try {
     const { id } = req.params;

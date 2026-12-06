@@ -267,8 +267,12 @@ function buildRouteDetails(station, pathNodes, pathEdges) {
       meters: typeof edge.meters === 'number' ? edge.meters : null,
       stepFree: edge.stepFree,
       text: '',
+      instruction: '',
+      floor: toFloor || fromFloor,
+      nodeId: toId,
     };
     step.text = formatStepText(step);
+    step.instruction = step.text;
     steps.push(step);
 
     if (floorChanged) {
@@ -278,6 +282,7 @@ function buildRouteDetails(station, pathNodes, pathEdges) {
         fromFloorLabel: step.fromFloorLabel,
         toFloorLabel: step.toFloorLabel,
         viaNode: fromId,
+        via: step.toLabel || edge.kind || 'transition',
         toNode: toId,
         kind: edge.kind,
         minutes: edge.minutes,

@@ -46,7 +46,7 @@ export default function Navbar({
     { path: '/search', label: 'Plan Travel' },
     { path: tripHref, label: 'My Trips' },
     { path: '/stations/BSR', label: 'Stations' },
-    { path: '/dashboard', label: 'Services' },
+    { path: '/services', label: 'Services' },
     { path: '/support', label: 'Help' },
   ];
 

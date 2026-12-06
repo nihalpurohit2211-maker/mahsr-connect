@@ -5,6 +5,8 @@ import './travel.css';
 import Alerts from '../components/Alerts';
 import Icon from '../components/Icon';
 import RouteMap from '../components/RouteMap';
+import PhoneAlertsCard from '../components/PhoneAlertsCard';
+import ShareOfflineCard from '../components/ShareOfflineCard';
 import { getBookingStops } from '../utils/pickup';
 import type { BookingLeg, ConvenienceScore, Scenario } from '../types/api';
 
@@ -1057,6 +1059,11 @@ export default function MyTrip({ id, navigate }: { id?: string; navigate: (to: s
 
       {/* Alerts & Live Corridor Map */}
       <Alerts tripId={resolvedTripId} />
+
+      <div className="travel-grid-2 travel-mt-md">
+        <PhoneAlertsCard tripId={resolvedTripId} />
+        <ShareOfflineCard tripId={resolvedTripId} trip={trip} />
+      </div>
 
       <section className="travel-panel travel-corridor" aria-labelledby="trip-corridor">
         <h2 id="trip-corridor">Rail corridor</h2>

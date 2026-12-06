@@ -19,6 +19,8 @@ import History from './pages/History';
 import Settings from './pages/Settings';
 import Notifications from './pages/Notifications';
 import Support from './pages/Support';
+import Services from './pages/Services';
+import SharedTrip from './pages/SharedTrip';
 import AppShell from './components/AppShell';
 import Icon from './components/Icon';
 import { SettingsModal } from './components/SettingsModal';
@@ -51,6 +53,8 @@ const ROUTES: Route[] = [
   { path: '/history', component: History },
   { path: '/settings', component: Settings },
   { path: '/notifications', component: Notifications },
+  { path: '/services', component: Services },
+  { path: '/shared/:token', component: SharedTrip },
   { path: '/support', component: Support },
 ];
 

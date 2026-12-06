@@ -30,7 +30,10 @@ export type IconName =
   | 'chevron-right'
   | 'check'
   | 'info'
-  | 'shield';
+  | 'shield'
+  | 'sun'
+  | 'moon'
+  | 'monitor';
 
 export interface IconProps {
   name: IconName;

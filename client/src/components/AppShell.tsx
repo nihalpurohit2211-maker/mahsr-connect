@@ -199,9 +199,16 @@ export default function AppShell({
       items: [
         {
           id: 'services',
-          path: '/dashboard',
+          path: '/services',
           label: 'Services',
           icon: 'grid',
+          match: (p) => p === '/services',
+        },
+        {
+          id: 'account',
+          path: '/dashboard',
+          label: 'Account',
+          icon: 'user',
           match: (p) => p === '/dashboard',
         },
         {
