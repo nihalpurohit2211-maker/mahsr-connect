@@ -5,6 +5,7 @@ import {
   A11Y_PROFILE_EVENT,
   appendA11yQueryParams,
   loadAccessibilityProfile,
+  saveAccessibilityProfile,
   type AccessibilityProfile,
 } from '../utils/a11yProfile';
 import Icon from './Icon';
@@ -33,13 +34,23 @@ const DEFAULT_STATIONS: StationOption[] = [
   { code: 'SBR', name: 'Sabarmati' },
 ];
 
-const MIN_DATE = '2027-01-28';
+const MIN_DATE = '2027-01-29';
 const MAX_DATE = '2027-03-29';
 const DEFAULT_DATE = '2027-01-29';
 
+function readSavedAddress(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem('mahsr_demo_address')?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
 export default function Hero({ navigate }: HeroProps) {
-  const { scenario, user, lang, a11y } = useApp();
+  const { scenario, user, lang, a11y, setStepFreeGlobal } = useApp();
   const [profile, setProfile] = useState<AccessibilityProfile>(() => loadAccessibilityProfile());
+  const [savedAddress] = useState<string>(() => readSavedAddress());
 
   useEffect(() => {
     const onProfileChange = (event: Event) => {
@@ -63,9 +74,12 @@ export default function Hero({ navigate }: HeroProps) {
 
   const [from, setFrom] = useState('BSR');
   const [to, setTo] = useState('ADI');
-  const [date, setDate] = useState(scenario?.date || DEFAULT_DATE);
+  const [date, setDate] = useState(() => {
+    const d = scenario?.date || DEFAULT_DATE;
+    return d < MIN_DATE ? MIN_DATE : d > MAX_DATE ? MAX_DATE : d;
+  });
   const [party, setParty] = useState('1');
-  const [mode, setMode] = useState<'both' | 'bullet' | 'regular'>('both');
+  const [mode, setMode] = useState<'both' | 'bullet' | 'regular'>('bullet');
   const [formError, setFormError] = useState('');
 
   const stepFreeActive = a11y.stepFree || profile.stepFreeRequired;
@@ -74,6 +88,25 @@ export default function Hero({ navigate }: HeroProps) {
     setFrom(to);
     setTo(from);
     setFormError('');
+  };
+
+  const toggleStepFree = () => {
+    const next = !stepFreeActive;
+    setStepFreeGlobal(next);
+    const updated = saveAccessibilityProfile({
+      ...profile,
+      stepFreeRequired: next,
+    });
+    setProfile(updated);
+  };
+
+  const toggleWheelchairSpace = () => {
+    const next = !profile.wheelchairSpaceRequired;
+    const updated = saveAccessibilityProfile({
+      ...profile,
+      wheelchairSpaceRequired: next,
+    });
+    setProfile(updated);
   };
 
   const handleSubmit = (event: FormEvent) => {
@@ -101,98 +134,181 @@ export default function Hero({ navigate }: HeroProps) {
   };
 
   return (
-    <section className="home-hero" aria-labelledby="home-hero-title">
-      <div className="home-hero-grid">
-        <div className="home-hero-main">
-          <div className="home-hero-header">
-            <span className="home-kicker">Mumbai–Ahmedabad High-Speed Rail</span>
-            <h1 id="home-hero-title" className="home-hero-title">
-              Plan your corridor journey
-            </h1>
-            <p className="home-hero-lede">
-              Compare bullet and regular trains, include first and last mile travel, and view
-              door-to-door fares before you book.
-              {user ? ` Signed in as ${user.name.split(' ')[0]}.` : ''}
-            </p>
-          </div>
+    <section className="home-hero-shell" aria-labelledby="home-hero-title">
+      {/* Top Navy Banner + Restrained Existing Hero Art */}
+      <div className="home-navy-banner">
+        <div className="home-banner-copy">
+          <span className="home-banner-kicker">MAHSR Connect · Corridor Portal</span>
+          <h1 id="home-hero-title" className="home-banner-title">
+            Mumbai–Ahmedabad High-Speed Rail
+          </h1>
+          <p className="home-banner-subtitle">
+            Compare bullet and corridor rail, include first and last mile travel, and view
+            door-to-door fares before you book.
+          </p>
 
-          <form className="home-planner" onSubmit={handleSubmit} aria-label="Quick journey planner">
-            <div className="home-planner-route">
-              <div className="home-field">
-                <label htmlFor="home-from">From</label>
-                <select
-                  id="home-from"
-                  value={from}
-                  onChange={(e) => {
-                    setFrom(e.target.value);
-                    setFormError('');
-                  }}
-                >
-                  {stations.map((station) => (
-                    <option key={station.code} value={station.code}>
-                      {translateStation(lang, station.code) || station.name} ({station.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
+          {(user || savedAddress) && (
+            <div className="home-banner-meta">
+              {user && (
+                <span className="home-banner-meta-item">
+                  <Icon name="user" size={16} />
+                  <span>Welcome back, {user.name.split(' ')[0]}</span>
+                </span>
+              )}
+              {savedAddress && (
+                <span className="home-banner-meta-item">
+                  <Icon name="pin" size={16} />
+                  <span>Pickup: {savedAddress}</span>
+                </span>
+              )}
+            </div>
+          )}
+        </div>
 
-              <button
-                type="button"
-                className="home-swap-btn"
-                onClick={handleSwap}
-                aria-label="Swap origin and destination stations"
-                title="Swap stations"
+        <figure className="home-banner-art">
+          <img
+            src="/art/mahsr-hero-train.webp"
+            alt="High-speed train on the Mumbai–Ahmedabad corridor"
+            width="1374"
+            height="1145"
+          />
+        </figure>
+      </div>
+
+      {/* Ixigo-style Unified Booking Card */}
+      <div className="home-booking-card">
+        <div className="home-mode-tabs" role="tablist" aria-label="Booking modes and tools">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'bullet'}
+            className={`home-mode-tab${mode === 'bullet' ? ' is-active' : ''}`}
+            onClick={() => setMode('bullet')}
+          >
+            <Icon name="train" size={18} />
+            <span>Bullet Trains (HSR)</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode !== 'bullet'}
+            className={`home-mode-tab${mode !== 'bullet' ? ' is-active' : ''}`}
+            onClick={() => setMode('both')}
+          >
+            <Icon name="route" size={18} />
+            <span>All Corridor Rail</span>
+          </button>
+
+          <button
+            type="button"
+            className="home-mode-tab"
+            onClick={() => navigate('/guide')}
+          >
+            <Icon name="mic" size={18} />
+            <span>Voice Booking</span>
+          </button>
+
+          <button
+            type="button"
+            className="home-mode-tab"
+            onClick={() => navigate('/stations/BSR')}
+          >
+            <Icon name="location" size={18} />
+            <span>Station Maps</span>
+          </button>
+
+          <button
+            type="button"
+            className="home-mode-tab"
+            onClick={() => navigate('/services')}
+          >
+            <Icon name="grid" size={18} />
+            <span>Services &amp; Meals</span>
+          </button>
+        </div>
+
+        <form className="home-booking-form" onSubmit={handleSubmit} aria-label="Train search">
+          <div className="home-search-bar">
+            <div className="home-search-field home-search-from">
+              <label htmlFor="home-from">From</label>
+              <select
+                id="home-from"
+                value={from}
+                onChange={(e) => {
+                  setFrom(e.target.value);
+                  setFormError('');
+                }}
               >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M7 16V4m0 0-3 3m3-3 3 3M17 8v12m0 0 3-3m-3 3-3-3" />
-                </svg>
-              </button>
-
-              <div className="home-field">
-                <label htmlFor="home-to">To</label>
-                <select
-                  id="home-to"
-                  value={to}
-                  onChange={(e) => {
-                    setTo(e.target.value);
-                    setFormError('');
-                  }}
-                >
-                  {stations.map((station) => (
-                    <option key={station.code} value={station.code}>
-                      {translateStation(lang, station.code) || station.name} ({station.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
+                {stations.map((station) => (
+                  <option key={station.code} value={station.code}>
+                    {translateStation(lang, station.code) || station.name} ({station.code})
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <div className="home-planner-meta">
-              <div className="home-field">
-                <label htmlFor="home-date">Travel date</label>
-                <input
-                  id="home-date"
-                  type="date"
-                  min={MIN_DATE}
-                  max={MAX_DATE}
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                />
-              </div>
+            <button
+              type="button"
+              className="home-swap-btn"
+              onClick={handleSwap}
+              aria-label="Swap origin and destination stations"
+              title="Swap stations"
+            >
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M7 16V4m0 0-3 3m3-3 3 3M17 8v12m0 0 3-3m-3 3-3-3" />
+              </svg>
+            </button>
 
-              <div className="home-field">
-                <label htmlFor="home-party">Passengers</label>
-                <select id="home-party" value={party} onChange={(e) => setParty(e.target.value)}>
+            <div className="home-search-field home-search-to">
+              <label htmlFor="home-to">To</label>
+              <select
+                id="home-to"
+                value={to}
+                onChange={(e) => {
+                  setTo(e.target.value);
+                  setFormError('');
+                }}
+              >
+                {stations.map((station) => (
+                  <option key={station.code} value={station.code}>
+                    {translateStation(lang, station.code) || station.name} ({station.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="home-search-field home-search-date">
+              <label htmlFor="home-date">Travel Date</label>
+              <input
+                id="home-date"
+                type="date"
+                min={MIN_DATE}
+                max={MAX_DATE}
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </div>
+
+            <div className="home-search-field home-search-party-mode">
+              <label htmlFor="home-party">Passengers &amp; Mode</label>
+              <div className="home-party-mode-pair">
+                <select
+                  id="home-party"
+                  aria-label="Passengers"
+                  value={party}
+                  onChange={(e) => setParty(e.target.value)}
+                >
                   <option value="1">1 Adult</option>
                   <option value="2">2 Adults</option>
                   <option value="3">3 Adults</option>
@@ -200,79 +316,76 @@ export default function Hero({ navigate }: HeroProps) {
                   <option value="5">5 Adults</option>
                   <option value="6">6 Adults</option>
                 </select>
-              </div>
-
-              <div className="home-field">
-                <label htmlFor="home-mode">Train type</label>
                 <select
                   id="home-mode"
+                  aria-label="Train mode"
                   value={mode}
                   onChange={(e) => setMode(e.target.value as 'both' | 'bullet' | 'regular')}
                 >
-                  <option value="both">All trains</option>
                   <option value="bullet">Bullet (HSR)</option>
-                  <option value="regular">Regular rail</option>
+                  <option value="both">All Rail</option>
+                  <option value="regular">Regular</option>
                 </select>
               </div>
             </div>
 
-            {formError && (
-              <p className="home-form-error" role="alert">
-                {formError}
-              </p>
-            )}
+            <button type="submit" className="home-search-cta">
+              <span>Search Trains</span>
+              <Icon name="chevron-right" size={18} />
+            </button>
+          </div>
 
-            {stepFreeActive && (
-              <div className="home-a11y-banner">
+          {formError && (
+            <p className="home-form-error" role="alert">
+              {formError}
+            </p>
+          )}
+
+          {/* Quick Preferences / Accessibility Strip */}
+          <div className="home-pref-strip" aria-label="Quick journey preferences">
+            <div className="home-pref-toggles">
+              <button
+                type="button"
+                className={`home-pref-toggle${stepFreeActive ? ' is-active' : ''}`}
+                aria-pressed={stepFreeActive}
+                onClick={toggleStepFree}
+              >
                 <Icon name="accessibility" size={16} />
-                <span>Step-free routing and saved accessibility constraints will be applied.</span>
-                <button
-                  type="button"
-                  className="home-a11y-link"
-                  onClick={() => navigate('/settings')}
-                >
-                  Edit preferences
-                </button>
-              </div>
-            )}
+                <span>Step-Free Route</span>
+              </button>
 
-            <div className="home-planner-actions">
-              <button type="submit" className="btn home-cta-primary">
-                <Icon name="search" size={18} />
-                <span>Search Trains</span>
-              </button>
               <button
                 type="button"
-                className="btn-outline home-cta-voice"
-                onClick={() => navigate('/guide')}
+                className={`home-pref-toggle${profile.wheelchairSpaceRequired ? ' is-active' : ''}`}
+                aria-pressed={profile.wheelchairSpaceRequired}
+                onClick={toggleWheelchairSpace}
               >
-                <Icon name="mic" size={18} />
-                <span>Voice Booking</span>
-              </button>
-              <button
-                type="button"
-                className="btn-ghost home-cta-plain"
-                onClick={() => navigate('/plan')}
-              >
-                Plan in plain words
+                <Icon name="seat" size={16} />
+                <span>Wheelchair Space</span>
               </button>
             </div>
-          </form>
-        </div>
 
-        <figure className="home-hero-visual">
-          <div className="hero-photo-frame">
-            <img
-              src="/art/mahsr-hero-train.webp"
-              alt="High-speed train on the Mumbai–Ahmedabad corridor"
-              width="1374"
-              height="1145"
-            />
+            <div className="home-pref-links">
+              <button
+                type="button"
+                className="home-pref-link"
+                onClick={() => navigate('/guide')}
+              >
+                <Icon name="mic" size={16} />
+                <span>Voice Booking</span>
+              </button>
+
+              <button
+                type="button"
+                className="home-pref-link"
+                onClick={() => navigate('/plan')}
+              >
+                <Icon name="route" size={16} />
+                <span>Plan in Plain Words</span>
+              </button>
+            </div>
           </div>
-          <figcaption className="hero-photo-caption">
-            Mumbai–Ahmedabad High-Speed Rail corridor · Demo operating window 28 Jan – 29 Mar 2027
-          </figcaption>
-        </figure>
+        </form>
       </div>
     </section>
   );
