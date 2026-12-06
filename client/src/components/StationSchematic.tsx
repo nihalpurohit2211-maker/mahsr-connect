@@ -602,70 +602,95 @@ export default function StationSchematic({
 
       {/* Provenance disclaimer */}
       <p style={{ margin: 0, fontSize: 12.5, color: TOKENS.muted }}>
-        {station.provenance?.source} — schematic for orientation only, not a certified navigation system.
+        {/fixture|scenario\.json/i.test(station.provenance?.source || '')
+          ? 'Planning schematic for MAHSR Connect — schematic for orientation only, not a certified navigation system.'
+          : `${station.provenance?.source} — schematic for orientation only, not a certified navigation system.`}
       </p>
 
-      {/* View Mode Switcher: 3D Model + Path vs 2D Plan + Path vs Floor Schematic */}
+      {/* View Mode Switcher */}
       <div
         role="group"
         aria-label="Station map view mode"
         style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}
       >
-        <button
-          type="button"
-          aria-pressed={viewMode === '3d'}
-          onClick={() => setViewMode('3d')}
-          style={{
-            minHeight: 40,
-            padding: '0 14px',
-            borderRadius: 6,
-            border: `1px solid ${viewMode === '3d' ? TOKENS.action : TOKENS.border}`,
-            background: viewMode === '3d' ? TOKENS.action : TOKENS.white,
-            color: viewMode === '3d' ? TOKENS.white : TOKENS.ink,
-            fontWeight: 650,
-            fontSize: 13,
-            cursor: 'pointer',
-          }}
-        >
-          3D Model + Path
-        </button>
-        <button
-          type="button"
-          aria-pressed={viewMode === 'overlay'}
-          onClick={() => setViewMode('overlay')}
-          style={{
-            minHeight: 40,
-            padding: '0 14px',
-            borderRadius: 6,
-            border: `1px solid ${viewMode === 'overlay' ? TOKENS.action : TOKENS.border}`,
-            background: viewMode === 'overlay' ? TOKENS.action : TOKENS.white,
-            color: viewMode === 'overlay' ? TOKENS.white : TOKENS.ink,
-            fontWeight: 650,
-            fontSize: 13,
-            cursor: 'pointer',
-          }}
-        >
-          2D Plan + Path
-        </button>
-        {!['BSR', 'SRT', 'M', 'ADI'].includes(station?.id || '') && (
-          <button
-            type="button"
-            aria-pressed={viewMode === 'schematic'}
-            onClick={() => setViewMode('schematic')}
-            style={{
-              minHeight: 40,
-              padding: '0 14px',
-              borderRadius: 6,
-              border: `1px solid ${viewMode === 'schematic' ? TOKENS.action : TOKENS.border}`,
-              background: viewMode === 'schematic' ? TOKENS.action : TOKENS.white,
-              color: viewMode === 'schematic' ? TOKENS.white : TOKENS.ink,
-              fontWeight: 650,
-              fontSize: 13,
-              cursor: 'pointer',
-            }}
-          >
-            Floor Schematic
-          </button>
+        {['BSR', 'SRT', 'M', 'ADI'].includes(station?.id || '') ? (
+          <>
+            <button
+              type="button"
+              aria-pressed={viewMode === '3d'}
+              onClick={() => setViewMode('3d')}
+              style={{
+                minHeight: 40,
+                padding: '0 14px',
+                borderRadius: 6,
+                border: `1px solid ${viewMode === '3d' ? TOKENS.action : TOKENS.border}`,
+                background: viewMode === '3d' ? TOKENS.action : TOKENS.white,
+                color: viewMode === '3d' ? TOKENS.white : TOKENS.ink,
+                fontWeight: 650,
+                fontSize: 13,
+                cursor: 'pointer',
+              }}
+            >
+              3D Model + Path
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'overlay'}
+              onClick={() => setViewMode('overlay')}
+              style={{
+                minHeight: 40,
+                padding: '0 14px',
+                borderRadius: 6,
+                border: `1px solid ${viewMode === 'overlay' ? TOKENS.action : TOKENS.border}`,
+                background: viewMode === 'overlay' ? TOKENS.action : TOKENS.white,
+                color: viewMode === 'overlay' ? TOKENS.white : TOKENS.ink,
+                fontWeight: 650,
+                fontSize: 13,
+                cursor: 'pointer',
+              }}
+            >
+              2D Plan + Path
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              aria-pressed={viewMode !== 'schematic'}
+              onClick={() => setViewMode('overlay')}
+              style={{
+                minHeight: 40,
+                padding: '0 14px',
+                borderRadius: 6,
+                border: `1px solid ${viewMode !== 'schematic' ? TOKENS.action : TOKENS.border}`,
+                background: viewMode !== 'schematic' ? TOKENS.action : TOKENS.white,
+                color: viewMode !== 'schematic' ? TOKENS.white : TOKENS.ink,
+                fontWeight: 650,
+                fontSize: 13,
+                cursor: 'pointer',
+              }}
+            >
+              Map + Path Overlay
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'schematic'}
+              onClick={() => setViewMode('schematic')}
+              style={{
+                minHeight: 40,
+                padding: '0 14px',
+                borderRadius: 6,
+                border: `1px solid ${viewMode === 'schematic' ? TOKENS.action : TOKENS.border}`,
+                background: viewMode === 'schematic' ? TOKENS.action : TOKENS.white,
+                color: viewMode === 'schematic' ? TOKENS.white : TOKENS.ink,
+                fontWeight: 650,
+                fontSize: 13,
+                cursor: 'pointer',
+              }}
+            >
+              Floor Schematic
+            </button>
+          </>
         )}
       </div>
 

@@ -57,6 +57,7 @@ const ROUTES: Route[] = [
   { path: '/services', component: Services },
   { path: '/shared/:token', component: SharedTrip },
   { path: '/support', component: Support },
+  { path: '/help', component: Support },
 ];
 
 function resolve(pathname: string) {

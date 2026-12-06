@@ -242,12 +242,16 @@ function IllustratedStationMap({
             const avgX = pts.reduce((s, p) => s + p.x, 0) / pts.length;
             const avgY = pts.reduce((s, p) => s + p.y, 0) / pts.length;
             const active = pNodes.some((n) => n.id === endId || routeSet.has(n.id));
+            const hasStartOrTarget = pNodes.some((n) => n.id === endId || n.id === startId);
+            const chipW = Math.max(114, Math.min(220, plat.label.length * 7.2 + 24));
+            const chipX = Math.max(8, Math.min(1000 - chipW - 8, avgX - chipW / 2));
+            const chipY = Math.max(8, hasStartOrTarget ? avgY - 46 : avgY - 38);
             return (
               <g key={plat.id}>
                 <rect
-                  x={avgX - 56}
-                  y={avgY - 38}
-                  width={112}
+                  x={chipX}
+                  y={chipY}
+                  width={chipW}
                   height={22}
                   rx={5}
                   fill={active ? '#0756C9' : '#FFFFFF'}
@@ -255,8 +259,8 @@ function IllustratedStationMap({
                   strokeWidth={1.5}
                 />
                 <text
-                  x={avgX}
-                  y={avgY - 23}
+                  x={chipX + chipW / 2}
+                  y={chipY + 15}
                   textAnchor="middle"
                   fontSize="11.5"
                   fontWeight="800"
@@ -341,25 +345,38 @@ function IllustratedStationMap({
                     </text>
                   </g>
                 )}
-                {isTarget && (
-                  <g>
-                    <rect x={clampedX - 84} y={Math.min(510, pos.y + 16)} width={168} height={36} rx={6} fill="#10243B" stroke="#FFFFFF" strokeWidth={1.5} />
-                    <text x={clampedX} y={Math.min(525, pos.y + 31)} textAnchor="middle" fontSize="11" fontWeight="800" fill="#FFFFFF">
-                      {node.label.slice(0, 25)}
-                    </text>
-                    <text x={clampedX} y={Math.min(539, pos.y + 45)} textAnchor="middle" fontSize="10" fontWeight="600" fill="#DBEAFE">
-                      {bookedCoach && bookedSeat ? `${bookedCoach} · Seat ${bookedSeat}` : 'Target destination'}
-                    </text>
-                  </g>
-                )}
-                {!isStart && !isTarget && (isLiftClosed || node.type === 'lift' || node.type === 'help' || node.type === 'security') && (
-                  <g>
-                    <rect x={clampedX - 58} y={pos.y + 11} width={116} height={20} rx={4} fill="#FFFFFF" stroke={isLiftClosed ? '#B42318' : '#D8E0E8'} strokeWidth={1} />
-                    <text x={clampedX} y={pos.y + 24} textAnchor="middle" fontSize="10" fontWeight="700" fill={isLiftClosed ? '#B42318' : '#13233B'}>
-                      {isLiftClosed ? `${node.label.slice(0, 13)} (closed)` : node.label.slice(0, 18)}
-                    </text>
-                  </g>
-                )}
+                {isTarget && (() => {
+                  const targetTitle = node.label.length > 28 ? `${node.label.slice(0, 27)}…` : node.label;
+                  const targetSub = bookedCoach && bookedSeat ? `${bookedCoach} · Seat ${bookedSeat}` : 'Target destination';
+                  const boxW = Math.max(168, targetTitle.length * 6.4 + 28);
+                  const boxX = Math.max(8, Math.min(1000 - boxW - 8, clampedX - boxW / 2));
+                  const boxY = Math.min(510, pos.y + 16);
+                  return (
+                    <g>
+                      <rect x={boxX} y={boxY} width={boxW} height={36} rx={6} fill="#10243B" stroke="#FFFFFF" strokeWidth={1.5} />
+                      <text x={boxX + boxW / 2} y={boxY + 15} textAnchor="middle" fontSize="11" fontWeight="800" fill="#FFFFFF">
+                        {targetTitle}
+                      </text>
+                      <text x={boxX + boxW / 2} y={boxY + 29} textAnchor="middle" fontSize="10" fontWeight="600" fill="#DBEAFE">
+                        {targetSub}
+                      </text>
+                    </g>
+                  );
+                })()}
+                {!isStart && !isTarget && (isLiftClosed || node.type === 'lift' || node.type === 'help' || node.type === 'security') && (() => {
+                  const badgeText = isLiftClosed ? `${node.label} (closed)` : node.label;
+                  const badgeW = Math.max(114, Math.min(230, badgeText.length * 6.1 + 22));
+                  const badgeX = Math.max(8, Math.min(1000 - badgeW - 8, clampedX - badgeW / 2));
+                  const badgeY = Math.min(532, pos.y + 11);
+                  return (
+                    <g>
+                      <rect x={badgeX} y={badgeY} width={badgeW} height={20} rx={4} fill="#FFFFFF" stroke={isLiftClosed ? '#B42318' : '#D8E0E8'} strokeWidth={1} />
+                      <text x={badgeX + badgeW / 2} y={badgeY + 13} textAnchor="middle" fontSize="10" fontWeight="700" fill={isLiftClosed ? '#B42318' : '#13233B'}>
+                        {badgeText}
+                      </text>
+                    </g>
+                  );
+                })()}
               </g>
             );
           })}
@@ -549,7 +566,11 @@ export default function StationMapOverlay(props: StationMapOverlayProps) {
           fillOpacity: 0.88,
         }
       ).addTo(layer);
-      platRect.bindTooltip(plat.label, { permanent: true, direction: 'top', className: 'st-map-plat-tip' });
+      platRect.bindTooltip(plat.label, {
+        permanent: !isTargetPlat,
+        direction: 'bottom',
+        className: 'st-map-plat-tip',
+      });
     }
 
     if (routeData?.reachable && Array.isArray(routeData.coordinates) && routeData.coordinates.length >= 2) {
@@ -591,7 +612,7 @@ export default function StationMapOverlay(props: StationMapOverlayProps) {
       }
 
       if (isTarget) {
-        const sub = bookedCoach && bookedSeat ? `${bookedCoach} · ${bookedSeat}` : node.label;
+        const sub = bookedCoach && bookedSeat ? `${bookedCoach} · Seat ${bookedSeat}` : 'Target destination';
         const marker = L.marker([lat, lng], {
           icon: L.divIcon({
             className: 'st-map-callout-wrap',
