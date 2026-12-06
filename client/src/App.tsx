@@ -18,7 +18,8 @@ import History from './pages/History';
 import Settings from './pages/Settings';
 import Notifications from './pages/Notifications';
 import Support from './pages/Support';
-import Navbar from './components/Navbar';
+import AppShell from './components/AppShell';
+import Icon from './components/Icon';
 import { SettingsModal } from './components/SettingsModal';
 
 type Route = { path: string; component: React.ComponentType<any> };
@@ -38,6 +39,8 @@ const ROUTES: Route[] = [
   { path: '/ticket/:id', component: Ticket },
   { path: '/trip', component: MyTrip },
   { path: '/trip/:id', component: MyTrip },
+  { path: '/stations', component: StationBoarding },
+  { path: '/stations/:id', component: StationBoarding },
   { path: '/station/:id', component: StationBoarding },
   { path: '/onboard/:id', component: Onboard },
   { path: '/arrival/:id', component: Arrival },
@@ -216,8 +219,6 @@ export default function App() {
   const tripId = activeTripId;
   const tripHref = tripId ? `/trip/${tripId}` : '/trip';
 
-  const isSearchActive = ['/', '/search', '/results', '/seat', '/review'].includes(pathname);
-  const isPlanActive = pathname === '/plan' || pathname === '/guide';
   const isFullBleedSearch = pathname === '/search';
   const bookingSteps = [
     { path: '/results', label: t('booking.trains') },
@@ -250,106 +251,52 @@ export default function App() {
     }
   };
 
-  return (
-    <div className="shell">
-      <a href="#main-content" className="skip">
-        Skip to content
-      </a>
+  const bookingProgress =
+    bookingStep >= 0 ? (
+      <ol className="booking-progress" aria-label={t('booking.progress')}>
+        {bookingSteps.map((step, index) => {
+          const done = index < bookingStep;
+          return (
+            <li
+              key={step.path}
+              aria-current={index === bookingStep ? 'step' : undefined}
+              className={done ? 'is-complete' : undefined}
+            >
+              <span className="booking-step-index" aria-hidden="true">
+                {done ? <Icon name="check" size={14} /> : index + 1}
+              </span>
+              <span className="booking-step-label">
+                {step.label}
+                <small aria-hidden="true">
+                  {index + 1}/{bookingSteps.length}
+                </small>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    ) : null;
 
-      <Navbar
-        navigate={navigate}
+  return (
+    <>
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <AppShell
         pathname={pathname}
+        navigate={navigate}
         tripHref={tripHref}
+        activeTripId={activeTripId}
         speaking={speaking}
         onVoiceToggle={handleVoiceToggle}
         onOpenSettings={() => setSettingsOpen(true)}
-        activeTripId={activeTripId}
-      />
-
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-
-      <main
-        ref={mainRef}
-        id="main-content"
-        tabIndex={-1}
-        className={isFullBleedSearch ? 'main-full-bleed' : undefined}
+        demoError={demoError}
+        bookingProgress={bookingProgress}
+        isFullBleed={isFullBleedSearch}
+        mainRef={mainRef}
       >
-        {demoError && <div className="status error" role="alert">{demoError}</div>}
-        {bookingStep >= 0 && (
-          <ol className="booking-progress" aria-label={t('booking.progress')}>
-            {bookingSteps.map((step, index) => {
-              const done = index < bookingStep;
-              return (
-                <li
-                  key={step.path}
-                  aria-current={index === bookingStep ? 'step' : undefined}
-                  className={done ? 'is-complete' : undefined}
-                >
-                  <span className="booking-step-index" aria-hidden="true">
-                    {done ? '✓' : index + 1}
-                  </span>
-                  <span className="booking-step-label">
-                    {step.label}
-                    <small aria-hidden="true">{index + 1}/{bookingSteps.length}</small>
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        )}
         <div key={pageKey} className="page-transition">
           <Component {...params} navigate={navigate} />
         </div>
-      </main>
-
-      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
-        <a
-          href="/search"
-          className={isSearchActive ? 'active' : ''}
-          aria-current={isSearchActive ? 'page' : undefined}
-          onClick={(e) => {
-            e.preventDefault();
-            navigate('/search');
-          }}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8" />
-            <path d="m21 21-4.3-4.3" />
-          </svg>
-          <span>{t('nav.findTrain')}</span>
-        </a>
-        <a
-          href="/plan"
-          className={isPlanActive ? 'active' : ''}
-          aria-current={isPlanActive ? 'page' : undefined}
-          onClick={(e) => {
-            e.preventDefault();
-            navigate('/plan');
-          }}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-          </svg>
-          <span>{t('nav.helpPlan')}</span>
-        </a>
-        <a
-          href="/dashboard"
-          className={pathname === '/dashboard' ? 'active' : ''}
-          aria-current={pathname === '/dashboard' ? 'page' : undefined}
-          onClick={(e) => {
-            e.preventDefault();
-            navigate('/dashboard');
-          }}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3" y="3" width="7" height="9" rx="1.5" />
-            <rect x="14" y="3" width="7" height="5" rx="1.5" />
-            <rect x="14" y="12" width="7" height="9" rx="1.5" />
-            <rect x="3" y="16" width="7" height="5" rx="1.5" />
-          </svg>
-          <span>Account</span>
-        </a>
-      </nav>
-    </div>
+      </AppShell>
+    </>
   );
 }
