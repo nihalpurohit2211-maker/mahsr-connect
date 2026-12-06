@@ -389,3 +389,53 @@ html[data-theme='dark'] .route-map-live.leaflet-container {
     animation: none;
   }
 }
+
+/* Station Map + Path Overlay callouts */
+.st-map-callout-wrap {
+  background: transparent;
+  border: 0;
+}
+
+.st-map-callout {
+  display: grid;
+  gap: 1px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  box-shadow: 0 3px 10px rgba(16, 36, 59, 0.25);
+  border: 1.5px solid #ffffff;
+  white-space: nowrap;
+}
+
+.st-map-callout strong {
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.st-map-callout span {
+  font-size: 10px;
+  opacity: 0.92;
+}
+
+.st-map-callout--start {
+  background: #0756c9;
+  color: #ffffff;
+}
+
+.st-map-callout--target {
+  background: #10243b;
+  color: #ffffff;
+}
+
+.st-map-plat-tip {
+  background: #ffffff;
+  color: #10243b;
+  border: 1px solid #d8e0e8;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  box-shadow: 0 1px 4px rgba(16, 36, 59, 0.14);
+}

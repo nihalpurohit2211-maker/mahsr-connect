@@ -224,30 +224,36 @@ async function runGoldenFlow(page, baseUrl, errors) {
 
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'golden-ticket-desktop.png'), fullPage: true });
 
-  // Verify /station/:id indoor schematic SVG bounds & screenshot
+  // Verify /station/:id map + path overlay & floor schematic SVG bounds
   const bookingIdMatch = page.url().match(/\/ticket\/([^/?#]+)/);
   if (bookingIdMatch) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${baseUrl}/station/${bookingIdMatch[1]}`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-    await page.waitForSelector('svg[role="img"]', { timeout: 10000 });
-    await page.waitForTimeout(300);
-    const svgCheck = await page.evaluate(() => {
-      const svg = document.querySelector('svg[role="img"]');
-      if (!svg) return { missing: true, clippedTexts: [] };
-      const sRect = svg.getBoundingClientRect();
-      const clippedTexts = [];
-      svg.querySelectorAll('text').forEach((t) => {
-        const r = t.getBoundingClientRect();
-        if (r.width > 0 && (r.left < sRect.left - 1 || r.right > sRect.right + 1 || r.top < sRect.top - 1 || r.bottom > sRect.bottom + 1)) {
-          clippedTexts.push(t.textContent || '');
-        }
-      });
-      return { missing: false, clippedTexts };
-    });
-    if (svgCheck.clippedTexts.length > 0) {
-      errors.push(`Station schematic clipped SVG text: ${svgCheck.clippedTexts.join(', ')}`);
-    }
+    await page.waitForSelector('.leaflet-container', { timeout: 10000 });
+    await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(EVIDENCE_DIR, 'golden-station-desktop.png'), fullPage: true });
+    const floorBtn = page.locator('button:has-text("Floor Schematic")').first();
+    if ((await floorBtn.count()) > 0) {
+      await floorBtn.click();
+      await page.waitForSelector('svg[role="img"]', { timeout: 10000 });
+      await page.waitForTimeout(200);
+      const svgCheck = await page.evaluate(() => {
+        const svg = document.querySelector('svg[role="img"]');
+        if (!svg) return { missing: true, clippedTexts: [] };
+        const sRect = svg.getBoundingClientRect();
+        const clippedTexts = [];
+        svg.querySelectorAll('text').forEach((t) => {
+          const r = t.getBoundingClientRect();
+          if (r.width > 0 && (r.left < sRect.left - 1 || r.right > sRect.right + 1 || r.top < sRect.top - 1 || r.bottom > sRect.bottom + 1)) {
+            clippedTexts.push(t.textContent || '');
+          }
+        });
+        return { missing: false, clippedTexts };
+      });
+      if (svgCheck.clippedTexts.length > 0) {
+        errors.push(`Station schematic clipped SVG text: ${svgCheck.clippedTexts.join(', ')}`);
+      }
+    }
     await page.goto(`${baseUrl}/ticket/${bookingIdMatch[1]}`, { waitUntil: 'domcontentloaded', timeout: 15000 });
     await page.waitForSelector('#root > *', { timeout: 10000 });
   }

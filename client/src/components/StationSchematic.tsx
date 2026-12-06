@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import Icon from './Icon';
+import StationMapOverlay from './StationMapOverlay';
 import type { StationExplorerResponse, StationRouteResponse } from '../types/api';
 
 export type FacilityFilter = 'all' | 'entrance' | 'vertical' | 'platform' | 'help' | 'poi';
@@ -227,6 +228,7 @@ export default function StationSchematic({
   const platforms = station?.platforms || [];
 
   const [internalFloor, setInternalFloor] = useState<string>(() => floors[0]?.id || '');
+  const [viewMode, setViewMode] = useState<'overlay' | 'schematic'>('overlay');
   const [filter, setFilter] = useState<FacilityFilter>('all');
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -603,7 +605,66 @@ export default function StationSchematic({
         {station.provenance?.source} — schematic for orientation only, not a certified navigation system.
       </p>
 
+      {/* View Mode Switcher: Map + Path Overlay vs Floor Schematic */}
+      <div
+        role="group"
+        aria-label="Station map view mode"
+        style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}
+      >
+        <button
+          type="button"
+          aria-pressed={viewMode === 'overlay'}
+          onClick={() => setViewMode('overlay')}
+          style={{
+            minHeight: 40,
+            padding: '0 14px',
+            borderRadius: 6,
+            border: `1px solid ${viewMode === 'overlay' ? TOKENS.action : TOKENS.border}`,
+            background: viewMode === 'overlay' ? TOKENS.action : TOKENS.white,
+            color: viewMode === 'overlay' ? TOKENS.white : TOKENS.ink,
+            fontWeight: 650,
+            fontSize: 13,
+            cursor: 'pointer',
+          }}
+        >
+          Map + Path Overlay
+        </button>
+        <button
+          type="button"
+          aria-pressed={viewMode === 'schematic'}
+          onClick={() => setViewMode('schematic')}
+          style={{
+            minHeight: 40,
+            padding: '0 14px',
+            borderRadius: 6,
+            border: `1px solid ${viewMode === 'schematic' ? TOKENS.action : TOKENS.border}`,
+            background: viewMode === 'schematic' ? TOKENS.action : TOKENS.white,
+            color: viewMode === 'schematic' ? TOKENS.white : TOKENS.ink,
+            fontWeight: 650,
+            fontSize: 13,
+            cursor: 'pointer',
+          }}
+        >
+          Floor Schematic
+        </button>
+      </div>
+
+      {viewMode === 'overlay' && (
+        <StationMapOverlay
+          stationData={stationData}
+          routeData={routeData}
+          userLandmarkNodeId={userLandmarkNodeId}
+          targetNodeId={targetNodeId}
+          bookedCoach={bookedCoach}
+          bookedSeat={bookedSeat}
+          liftClosed={liftClosed}
+          onSelectNode={onSelectNode}
+        />
+      )}
+
       {/* Floor Switcher Tabs + Zoom/Pan Controls */}
+      {viewMode === 'schematic' && (
+      <>
       <div
         style={{
           display: 'flex',
@@ -1287,6 +1348,8 @@ export default function StationSchematic({
           })}
         </svg>
       </div>
+      </>
+      )}
 
       {/* Legend */}
       <div
