@@ -3,6 +3,7 @@ import { api } from '../services/api';
 import { useApp } from '../context/AppContext';
 import './travel.css';
 import Alerts from '../components/Alerts';
+import Icon from '../components/Icon';
 import RouteMap from '../components/RouteMap';
 import type { BookingLeg } from '../types/api';
 
@@ -245,21 +246,28 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
   const distanceTravelledKm = ob?.distanceTravelledKm ?? 0;
   const distanceRemainingKm = ob?.distanceRemainingKm ?? Math.max(0, corridorLengthKm - distanceTravelledKm);
   const stationTimeline = ob?.stationTimeline || [];
+  const exitLabel = scenario?.arrival?.exit || 'Exit 2';
+  const pickupBay = scenario?.arrival?.pickup || 'Bay B';
 
   return (
     <div className="travel-page">
       <section className="travel-section" aria-label="Onboard journey status">
         <div className="travel-sign">
           <div>
+            <span className="travel-sim-badge travel-mb-sm">
+              <Icon name="train" size={14} />
+              Simulated live telemetry · {clock} IST
+            </span>
             <h1>
               {approaching
-                ? 'Approaching Ahmedabad'
+                ? `Approaching ${STOPS[finalStop] || 'Ahmedabad'}`
                 : `${t('onboard.nextStop', { station: nextStopName })}: ${nextStopName}`}
             </h1>
-            <p className="travel-sign-context">Train {activeLeg?.serviceId || 'H1'} · Simulated time {clock} IST</p>
+            <p className="travel-sign-context">
+              Train {activeLeg?.serviceId || 'H1'} · Coach {activeLeg?.coach || 'C2'} · Seat {activeLeg?.seat || '12A'}
+            </p>
             <p className="travel-sign-route tabular">
-              Coach {activeLeg?.coach || 'C2'} · Seat {activeLeg?.seat || '12A'} · Destination{' '}
-              {STOPS[lastLeg?.toStation || 'ADI'] || 'Ahmedabad'}
+              Destination {STOPS[lastLeg?.toStation || 'ADI'] || 'Ahmedabad'} · Scheduled {finalBaseArr} IST
             </p>
           </div>
           <div className="travel-sign-readout tabular">
@@ -276,52 +284,59 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
           <div className="travel-sign-actions">
             <button
               type="button"
-              className={speaking ? 'btn' : 'btn-ghost'}
-              onClick={() => (speaking ? stopSpeaking() : speak(spokenSummary))}
+              className="btn"
+              onClick={simulateArrival}
+              disabled={actionBusy}
             >
-              {speaking ? t('trip.stopReading') : t('trip.speak')}
+              <Icon name="check" size={18} />
+              {t('onboard.arriveBtn')}
             </button>
             <button
               type="button"
               className="btn-outline"
               onClick={() => navigate(`/ticket/${id}`)}
             >
+              <Icon name="ticket" size={18} />
               Ticket / QR
+            </button>
+            <button
+              type="button"
+              className={speaking ? 'btn' : 'btn-ghost'}
+              onClick={() => (speaking ? stopSpeaking() : speak(spokenSummary))}
+            >
+              <Icon name={speaking ? 'audio-off' : 'audio'} size={18} />
+              {speaking ? t('trip.stopReading') : t('trip.speak')}
             </button>
           </div>
         </div>
 
         <div className="travel-body">
           {approaching && (
-            <div className="call" role="status" style={{ marginTop: 0 }}>
-              <strong>Destination approaching:</strong> Prepare to disembark at Ahmedabad and
-              follow signs to <strong>{scenario?.arrival?.exit || 'Exit 2'}</strong>,{' '}
-              <strong>{scenario?.arrival?.pickup || 'Bay B'}</strong>.
+            <div className="call travel-mt-0" role="status">
+              <span className="travel-inline-icon">
+                <Icon name="alert" size={18} />
+                <span>
+                  <strong>Destination approaching:</strong> Prepare to disembark at {STOPS[finalStop] || 'Ahmedabad'} and
+                  follow signs to <strong>{exitLabel}</strong>, <strong>{pickupBay}</strong>.
+                </span>
+              </span>
             </div>
           )}
 
           {isConnecting && (
-            <div className="status" style={{ marginTop: 0, marginBottom: 16 }}>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 12,
-                  flexWrap: 'wrap',
-                }}
-              >
+            <div className="status travel-mt-0 travel-mb-md">
+              <div className="travel-row-between">
                 <div>
                   <strong>
                     Connecting trip · Train {legIndex + 1} of 2:
                   </strong>{' '}
-                  {activeLeg?.serviceId} ({STOPS[activeLeg?.fromStation || 'BSR']} →{' '}
+                  {activeLeg?.serviceId} ({STOPS[activeLeg?.fromStation || 'BSR']} to{' '}
                   {STOPS[activeLeg?.toStation || 'SRT']}) · Coach {activeLeg?.coach} / Seat{' '}
                   {activeLeg?.seat}
                 </div>
                 {legIndex === 0 && (
                   <button type="button" className="btn" onClick={advanceConnection}>
-                    Transfer at {STOPS[transferStop] || transferStop} → Board {connectingLeg?.serviceId}
+                    Transfer at {STOPS[transferStop] || transferStop} to {connectingLeg?.serviceId}
                   </button>
                 )}
               </div>
@@ -332,7 +347,10 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
             <div className="travel-stack">
               {/* Speed & Distance Telemetry */}
               <section className="travel-panel travel-telemetry" aria-labelledby="travel-speed">
-                <h2 id="travel-speed">Train progress</h2>
+                <div className="travel-row-between">
+                  <h2 id="travel-speed">Live train telemetry</h2>
+                  <span className="travel-sim-badge">Simulated</span>
+                </div>
                 <div className="speed-display">
                   <span className="value tabular">{Math.round(speedKmh)}</span>
                   <span className="unit">km/h</span>
@@ -353,8 +371,8 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
               </section>
 
               <section className="travel-panel" aria-labelledby="travel-arrival-forecast">
-                <h2 id="travel-arrival-forecast">Arrival forecast</h2>
-                <div style={{ marginTop: 12 }}>
+                <h2 id="travel-arrival-forecast">Arrival forecast &amp; readiness</h2>
+                <div className="travel-mt-sm">
                   <div className="breakdown-row">
                     <span>Destination</span>
                     <strong>{STOPS[lastLeg?.toStation || 'ADI'] || 'Ahmedabad'}</strong>
@@ -365,20 +383,54 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
                   </div>
                   <div className="breakdown-row">
                     <span>Estimated arrival</span>
-                    <strong
-                      className="tabular"
-                      style={{ color: delayMinutes > 0 ? '#8a1f1f' : 'var(--text)' }}
-                    >
+                    <strong className={delayMinutes > 0 ? 'tabular travel-text-danger' : 'tabular'}>
                       {finalEta}
                     </strong>
                   </div>
-                  <div className="breakdown-row" style={{ borderBottom: 'none' }}>
+                  <div className="breakdown-row travel-no-border">
                     <span>Coach · Seat · Exit</span>
                     <strong className="tabular">
-                      {activeLeg?.coach} · {activeLeg?.seat} · {scenario?.arrival?.exit || 'Exit 2'},{' '}
-                      {scenario?.arrival?.pickup || 'Bay B'}
+                      {activeLeg?.coach} · {activeLeg?.seat} · {exitLabel}, {pickupBay}
                     </strong>
                   </div>
+                </div>
+
+                <ul className="travel-checklist travel-mt-sm" aria-label="Arrival readiness checklist">
+                  <li className="travel-checklist-item">
+                    <span className="travel-inline-icon">
+                      <Icon name={approaching ? 'alert' : 'check'} size={18} />
+                      <span>
+                        <strong>Disembarkation gate:</strong> {exitLabel}, {pickupBay} ({exitWalk} min exit walk)
+                      </span>
+                    </span>
+                    <span className="travel-text-muted">{approaching ? 'Ready now' : 'Ahead'}</span>
+                  </li>
+                  <li className={missedBus ? 'travel-checklist-item travel-checklist-item--warn' : 'travel-checklist-item'}>
+                    <span className="travel-inline-icon">
+                      <Icon name="bus" size={18} />
+                      <span>
+                        <strong>Onward {busName}:</strong> {actualBusDep} IST (estimated ₹{busFare}, home ETA {homeEta})
+                      </span>
+                    </span>
+                    <span className={missedBus ? 'travel-text-warning' : 'travel-text-positive'}>
+                      {missedBus ? 'Shifted' : 'Reachable'}
+                    </span>
+                  </li>
+                </ul>
+
+                <div className="travel-quick-links">
+                  <button type="button" className="btn-outline travel-btn-compact" onClick={() => navigate('/services')}>
+                    <Icon name="grid" size={16} />
+                    Onboard services
+                  </button>
+                  <button type="button" className="btn-outline travel-btn-compact" onClick={() => navigate('/support')}>
+                    <Icon name="help" size={16} />
+                    Support
+                  </button>
+                  <button type="button" className="btn-outline travel-btn-compact" onClick={() => navigate(`/trip/${id}`)}>
+                    <Icon name="route" size={16} />
+                    Full trip view
+                  </button>
                 </div>
               </section>
 
@@ -386,16 +438,16 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
               <div className="travel-panel">
                 <h2>Onward connection</h2>
                 {missedBus ? (
-                  <div className="status warn" role="status" style={{ marginTop: 0 }}>
+                  <div className="status warn travel-mt-0" role="status">
                     <strong>
-                      {delayMinutes} min rail delay → missed {normalBusDep} {busName} → next bus{' '}
+                      {delayMinutes} min rail delay: missed {normalBusDep} {busName}; next reachable bus{' '}
                       {actualBusDep}, home ETA {homeEta}.
                     </strong>
                   </div>
                 ) : (
-                  <p style={{ marginBottom: 6 }}>
+                  <p className="travel-mb-sm">
                     Next reachable <strong>{busName}</strong> after {exitWalk} min exit walk:{' '}
-                    <strong className="tabular">{actualBusDep}</strong> (₹{busFare}) · Home ETA{' '}
+                    <strong className="tabular">{actualBusDep}</strong> (estimated ₹{busFare}) · Home ETA{' '}
                     <strong className="tabular">{homeEta}</strong>.
                   </p>
                 )}
@@ -403,14 +455,18 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
 
               {/* Simulation & progression controls */}
               <div className="travel-panel">
-                <h2>Journey simulation</h2>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                <div className="travel-row-between travel-mb-sm">
+                  <h2 className="travel-mb-0">Journey simulation</h2>
+                  <span className="travel-sim-badge">Demo controls</span>
+                </div>
+                <div className="travel-actions-row">
                   <button
                     type="button"
                     className="btn-outline"
                     onClick={simulateDelay}
                     disabled={actionBusy || delayMinutes > 0}
                   >
+                    <Icon name="clock" size={16} />
                     {delayMinutes > 0 ? '+5 min delay applied' : 'Simulate +5 min delay'}
                   </button>
                   <button
@@ -419,6 +475,7 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
                     onClick={simulateApproaching}
                     disabled={actionBusy || approaching}
                   >
+                    <Icon name="location" size={16} />
                     {approaching ? 'Approaching shown' : 'Destination approaching'}
                   </button>
                   <button
@@ -427,13 +484,14 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
                     onClick={simulateArrival}
                     disabled={actionBusy}
                   >
+                    <Icon name="check" size={16} />
                     {t('onboard.arriveBtn')}
                   </button>
                 </div>
               </div>
 
               {/* Voice text fallback */}
-              <div className="status" style={{ marginTop: 0 }} aria-live="polite">
+              <div className="status travel-mt-0" aria-live="polite">
                 <strong>Voice / text guide:</strong> {lastSpoken || spokenSummary}
                 {!ttsSupported && ' (Speech synthesis unavailable — text fallback active.)'}
               </div>
@@ -468,7 +526,12 @@ export default function Onboard({ id, navigate }: { id: string; navigate: (to: s
                               {stop.arr || '—'} {stop.arr && stop.dep ? '–' : ''} {stop.dep || ''}
                             </span>
                           )}
-                          {stop.status === 'current' && <span className="pulse">▶ NEXT</span>}
+                          {stop.status === 'current' && (
+                            <span className="pulse travel-inline-icon">
+                              <Icon name="chevron-right" size={14} />
+                              NEXT
+                            </span>
+                          )}
                         </div>
                         <div className="distance tabular">{stop.distanceFromStart} km</div>
                       </div>
