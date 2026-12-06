@@ -1,7 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 import { useDictation } from '../hooks/useDictation';
+import Icon from '../components/Icon';
+import { VoiceController, selectTtsVoice, type VoiceSelectionResult } from '../voice/controller';
+import { STATION_NAMES } from '../voice/nlu';
+import { createInitialVoiceState, voiceReducer } from '../voice/reducer';
+import type {
+  BookingStage,
+  GlobalIntent,
+  NavigateTarget,
+  VoiceControllerState,
+  VoiceJourneyOption,
+  VoiceLang,
+} from '../voice/types';
 import {
   loadStopPlaces,
   saveBookingStops,
@@ -12,36 +24,28 @@ import { setBookingOwner } from '../utils/account';
 import type { JourneyOption, SeatsResponse } from '../types/api';
 import './guided.css';
 
-const STATIONS = [
-  { code: 'BSR', name: 'Boisar' },
-  { code: 'SRT', name: 'Surat' },
-  { code: 'ADI', name: 'Ahmedabad' },
-] as const;
-
-const DATES = [
-  { value: '2027-01-28', label: 'Thu 28 Jan' },
-  { value: '2027-01-29', label: 'Fri 29 Jan' },
-  { value: '2027-01-30', label: 'Sat 30 Jan' },
-];
-
-const STEPS = [
+const STAGE_STEPS: Array<{ id: BookingStage; label: string }> = [
   { id: 'route', label: 'Route' },
   { id: 'date', label: 'Date' },
   { id: 'party', label: 'Passengers' },
-  { id: 'train', label: 'Train' },
   { id: 'class', label: 'Class' },
+  { id: 'options', label: 'Options' },
   { id: 'seats', label: 'Seats' },
-  { id: 'stops', label: 'Pickup' },
-  { id: 'review', label: 'Review & pay' },
-] as const;
+  { id: 'stops', label: 'First/Last Mile' },
+  { id: 'review', label: 'Confirm' },
+  { id: 'booked', label: 'Booked' },
+];
 
-type StepId = (typeof STEPS)[number]['id'];
-type ClassId = 'EC' | 'CC';
-type MileMode = 'bus' | 'cab' | 'station' | 'none';
+const LANG_OPTIONS: Array<{ code: VoiceLang; label: string; speech: string }> = [
+  { code: 'en', label: 'English (EN)', speech: 'en-IN' },
+  { code: 'hi', label: 'हिन्दी (HI)', speech: 'hi-IN' },
+  { code: 'mr', label: 'मराठी (MR)', speech: 'mr-IN' },
+  { code: 'gu', label: 'ગુજરાતી (GU)', speech: 'gu-IN' },
+];
 
-interface ChatEntry {
+interface TranscriptEntry {
   id: number;
-  role: 'guide' | 'you';
+  role: 'guide' | 'you' | 'system';
   text: string;
 }
 
@@ -69,96 +73,9 @@ interface SeatPlan {
   picks: StoredSeat[];
 }
 
-interface ParsedFields {
-  from?: string;
-  to?: string;
-  date?: string;
-  party?: number;
-  classId?: string;
-}
-
-const STATION_WORDS: Record<string, string> = {
-  mumbai: 'M',
-  bkc: 'M',
-  thane: 'THN',
-  virar: 'VIR',
-  boisar: 'BSR',
-  vapi: 'VAP',
-  bilimora: 'BLM',
-  surat: 'SRT',
-  bharuch: 'BRC',
-  vadodara: 'VDD',
-  baroda: 'VDD',
-  anand: 'AND',
-  ahmedabad: 'ADI',
-  sabarmati: 'SBR',
-};
-
-function stationName(code: string): string {
-  return STATIONS.find((station) => station.code === code)?.name || code;
-}
-
-function parseLocalAnswer(raw: string): ParsedFields {
-  const q = raw.toLowerCase();
-  const parsed: ParsedFields = {};
-
-  const dateMatch = /\b(\d{4}-\d{2}-\d{2})\b/.exec(q);
-  if (dateMatch && DATES.some((date) => date.value === dateMatch[1])) {
-    parsed.date = dateMatch[1];
-  } else if (/\b28\b|28th/.test(q)) {
-    parsed.date = '2027-01-28';
-  } else if (/\b30\b|30th/.test(q)) {
-    parsed.date = '2027-01-30';
-  } else if (/\b29\b|29th|today/.test(q)) {
-    parsed.date = '2027-01-29';
-  }
-
-  const parts = Object.keys(STATION_WORDS)
-    .map((word) => ({ code: STATION_WORDS[word], index: q.indexOf(word) }))
-    .filter((entry) => entry.index >= 0)
-    .sort((a, b) => a.index - b.index)
-    .filter((entry, index, all) => all.findIndex((other) => other.code === entry.code) === index);
-  if (parts.length >= 2) {
-    parsed.from = parts[0].code;
-    parsed.to = parts[1].code;
-  } else if (parts.length === 1) {
-    const word = Object.keys(STATION_WORDS).find((key) => STATION_WORDS[key] === parts[0].code);
-    if (word && q.includes(`to ${word}`)) {
-      parsed.to = parts[0].code;
-      parsed.from = 'BSR';
-    } else {
-      parsed.from = parts[0].code;
-    }
-  }
-
-  const words: Record<string, number> = {
-    one: 1,
-    two: 2,
-    three: 3,
-    four: 4,
-    five: 5,
-    six: 6,
-    couple: 2,
-  };
-  const digitParty = /(\d{1,2})\s*(?:passengers?|people|persons?|adults?|travell?ers?)/.exec(q);
-  if (digitParty) {
-    const n = parseInt(digitParty[1], 10);
-    if (n >= 1 && n <= 6) parsed.party = n;
-  } else {
-    const wordParty = Object.keys(words).find(
-      (word) => new RegExp(`\\b${word}\\b`).test(q)
-    );
-    if (wordParty) parsed.party = words[wordParty];
-    else if (/just me|only me|myself/.test(q)) parsed.party = 1;
-  }
-
-  if (q.includes('executive') || q.includes('first class') || /\bec\b/.test(q)) {
-    parsed.classId = 'EC';
-  } else if (q.includes('chair car') || q.includes('economy') || /\bcc\b/.test(q)) {
-    parsed.classId = 'CC';
-  }
-
-  return parsed;
+function toVoiceLang(lang: string): VoiceLang {
+  if (lang === 'hi' || lang === 'mr' || lang === 'gu') return lang;
+  return 'en';
 }
 
 function candidateSeatBlocks(
@@ -211,30 +128,99 @@ function splitSeat(full: string): { coach: string; seat: string } | null {
   return match ? { coach: match[1], seat: match[2] } : null;
 }
 
+function controllerStateLabel(state: VoiceControllerState): string {
+  switch (state) {
+    case 'permission':
+      return 'Requesting mic';
+    case 'speaking':
+      return 'Speaking';
+    case 'listening':
+      return 'Listening';
+    case 'processing':
+      return 'Processing';
+    case 'paused':
+      return 'Paused';
+    case 'stopped':
+      return 'Stopped';
+    case 'recoverable_error':
+      return 'Mic notice';
+    default:
+      return 'Idle';
+  }
+}
+
+function mapNavigateTarget(
+  target: NavigateTarget,
+  bookingId?: string,
+  activeTripId?: string | null
+): string {
+  const tripRef = bookingId || activeTripId || '';
+  switch (target) {
+    case 'home':
+      return '/';
+    case 'search':
+      return '/search';
+    case 'results':
+      return '/results';
+    case 'my_trips':
+      return tripRef ? `/trip/${tripRef}` : '/trip';
+    case 'ticket':
+      return tripRef ? `/ticket/${tripRef}` : '/trip';
+    case 'station':
+      return '/stations';
+    case 'notifications':
+      return '/notifications';
+    case 'services':
+      return tripRef ? `/trip/${tripRef}` : '/trip';
+    case 'help':
+      return '/support';
+    case 'settings':
+      return '/settings';
+    default:
+      return '/';
+  }
+}
+
 export default function Guide({ navigate }: { navigate: (to: string) => void }) {
   const {
     scenario,
     sessionId,
     user,
     lang,
-    speak,
-    stopSpeaking,
-    speaking,
-    ttsSupported,
+    setLang,
+    a11y,
+    setStepFreeGlobal,
+    activeTripId,
     setActiveTripId,
-    clock,
+    trip,
+    tripEvents,
   } = useApp();
 
-  const [step, setStep] = useState<StepId>('route');
-  const [from, setFrom] = useState('BSR');
-  const [to, setTo] = useState('ADI');
-  const [date, setDate] = useState('2027-01-29');
-  const [party, setParty] = useState(1);
-  const [journey, setJourney] = useState<JourneyOption | null>(null);
-  const [classId, setClassId] = useState<ClassId>('CC');
-  const [journeys, setJourneys] = useState<JourneyOption[]>([]);
-  const [trainBusy, setTrainBusy] = useState(false);
-  const [trainError, setTrainError] = useState('');
+  const initialVoiceLang = toVoiceLang(lang);
+  const [voiceState, dispatch] = useReducer(voiceReducer, undefined, () =>
+    createInitialVoiceState(initialVoiceLang, {
+      stepFree: a11y.stepFree,
+      screenReaderMode: false,
+    })
+  );
+
+  const [controllerState, setControllerState] = useState<VoiceControllerState>('idle');
+  const [controllerError, setControllerError] = useState<string>('');
+  const [voiceSessionActive, setVoiceSessionActive] = useState(false);
+  const [screenReaderMode, setScreenReaderMode] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState('');
+  const [voiceInfo, setVoiceInfo] = useState<VoiceSelectionResult>(() => {
+    const voices =
+      typeof window !== 'undefined' && 'speechSynthesis' in window
+        ? window.speechSynthesis.getVoices()
+        : [];
+    return selectTtsVoice(voices, initialVoiceLang);
+  });
+
+  const [rawJourneys, setRawJourneys] = useState<JourneyOption[]>([]);
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchError, setSearchError] = useState('');
+
   const [seatPlans, setSeatPlans] = useState<SeatPlan[]>([]);
   const [seatsBusy, setSeatsBusy] = useState(false);
   const [seatsError, setSeatsError] = useState('');
@@ -242,146 +228,368 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
 
   const [pickupPlace, setPickupPlace] = useState(() => loadStopPlaces(user).pickup);
   const [dropoffPlace, setDropoffPlace] = useState(() => loadStopPlaces(user).dropoff);
-  const [firstMileMode, setFirstMileMode] = useState<MileMode>('bus');
-  const [lastMileMode, setLastMileMode] = useState<MileMode>('bus');
   const [schedulePickup, setSchedulePickup] = useState(false);
   const [leadMinutes, setLeadMinutes] = useState(30);
-  const [confirmed, setConfirmed] = useState(false);
-  const [paying, setPaying] = useState(false);
-  const [payError, setPayError] = useState('');
 
-  const [input, setInput] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [provider, setProvider] = useState<'llm' | 'rules' | 'local' | null>(null);
-  const [messages, setMessages] = useState<ChatEntry[]>([
-    {
-      id: 0,
-      role: 'guide',
-      text: 'Hello. I can book a ticket for you step by step. Tell me your route, date, passengers, train, class and seats, and I will fill in the rest.',
-    },
+  const [bookingBusy, setBookingBusy] = useState(false);
+  const [bookingError, setBookingError] = useState('');
+
+  const [textInput, setTextInput] = useState('');
+  const [speakNonce, setSpeakNonce] = useState(0);
+  const [transcript, setTranscript] = useState<TranscriptEntry[]>(() => [
+    { id: 0, role: 'guide', text: createInitialVoiceState(initialVoiceLang).lastSpoken },
   ]);
 
-  const messageIdRef = useRef(1);
+  const msgIdRef = useRef(1);
   const logRef = useRef<HTMLDivElement>(null);
-  const searchKeyRef = useRef('');
+  const controllerRef = useRef<VoiceController | null>(null);
   const holdKeyRef = useRef('hold_' + crypto.randomUUID());
   const bookKeyRef = useRef('bk_' + crypto.randomUUID());
+  const bookingInFlightRef = useRef(false);
+  const searchKeyRef = useRef('');
+  const lastSpokenKeyRef = useRef('');
+  const lastHandledIntentRef = useRef<GlobalIntent | undefined>(undefined);
+  const demoToday = scenario?.date || '2027-01-29';
 
+  const voiceSessionActiveRef = useRef(voiceSessionActive);
+  voiceSessionActiveRef.current = voiceSessionActive;
+  const screenReaderRef = useRef(screenReaderMode);
+  screenReaderRef.current = screenReaderMode;
+  const demoTodayRef = useRef(demoToday);
+  demoTodayRef.current = demoToday;
+
+  const recognitionSupported = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    const w = window as unknown as Record<string, unknown>;
+    return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+  }, []);
+
+  const appendTranscript = useCallback((role: TranscriptEntry['role'], text: string) => {
+    const cleaned = text.trim();
+    if (!cleaned) return;
+    setTranscript((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && last.role === role && last.text === cleaned) return prev;
+      return [...prev.slice(-39), { id: msgIdRef.current++, role, text: cleaned }];
+    });
+  }, []);
+
+  // Optional single-shot dictation into text box when full voice loop is not active
   const dictation = useDictation({
-    lang: lang === 'hi' ? 'hi-IN' : lang === 'mr' ? 'mr-IN' : lang === 'gu' ? 'gu-IN' : 'en-IN',
-    onFinal: (text) => setInput((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text)),
+    lang: LANG_OPTIONS.find((l) => l.code === voiceState.slots.lang)?.speech || 'en-IN',
+    isSpeaking: controllerState === 'speaking',
+    onFinal: (text) =>
+      setTextInput((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text)),
   });
 
-  const say = (text: string) => {
-    setMessages((prev) => [...prev, { id: messageIdRef.current++, role: 'guide', text }]);
-  };
-
-  const addUser = (text: string) => {
-    setMessages((prev) => [...prev, { id: messageIdRef.current++, role: 'you', text }]);
-  };
-
-  const classMultiplier = useMemo(
-    () => scenario?.classes?.find((entry) => entry.id === classId)?.fareMultiplier ?? (classId === 'EC' ? 2 : 1),
-    [scenario, classId]
-  );
-  const railTotal = Math.round((journey?.railFare || 0) * classMultiplier * party);
-
-  const prompt = useMemo(() => {
-    switch (step) {
-      case 'route':
-        return 'Where are you travelling from and to? This demo can book Boisar, Surat and Ahmedabad. For example, Boisar to Ahmedabad on 29 January for two passengers.';
-      case 'date':
-        return `Which date works: ${DATES.map((entry) => entry.label).join(', ')}?`;
-      case 'party':
-        return 'How many passengers are travelling?';
-      case 'train':
-        return trainBusy
-          ? 'Looking up trains for you now.'
-          : `I found ${journeys.length} option${journeys.length === 1 ? '' : 's'}. Choose one, or say first, second, and so on.`;
-      case 'class':
-        return 'Choose Chair Car or Executive Chair Car. Chair Car is the standard fare; Executive Chair Car is twice the fare.';
-      case 'seats':
-        return seatsBusy
-          ? 'Checking seat availability.'
-          : `I suggest ${seatPlans.map((plan) => plan.picks.map((pick) => `${pick.coach} seat ${pick.seat}`).join(', ')).filter(Boolean).join(' and ') || 'seats once availability loads'}. Say accept, or choose different seats.`;
-      case 'stops':
-        return `Confirm your pickup near ${stationName(from)} and drop-off near ${stationName(to)}. You can also say bus or cab for the first and last mile.`;
-      case 'review':
-        return 'Review the booking. Tick the confirmation box, then pay with demo money to finish.';
-      default:
-        return '';
-    }
-  }, [step, trainBusy, journeys.length, seatsBusy, seatPlans, from, to]);
-
-  const stepIndex = STEPS.findIndex((entry) => entry.id === step);
-
-  const resetBookingAfterChange = () => {
-    setJourney(null);
-    setJourneys([]);
-    setTrainError('');
-    setSeatPlans([]);
-    setSeatRound(0);
-    setConfirmed(false);
-  };
-
-  const chooseRoute = (nextFrom: string, nextTo: string) => {
-    if (nextFrom === nextTo) return;
-    setFrom(nextFrom);
-    setTo(nextTo);
-    resetBookingAfterChange();
-  };
-
-  const chooseDate = (next: string) => {
-    setDate(next);
-    resetBookingAfterChange();
-  };
-
-  const chooseParty = (next: number) => {
-    setParty(Math.max(1, Math.min(6, next)));
-    resetBookingAfterChange();
-  };
-
+  // Single VoiceController instance owning mic, TTS, session/turn IDs
   useEffect(() => {
-    if (step !== 'train' || !from || !to || from === to) return;
-    const key = `${from}|${to}|${date}|${party}`;
+    const ctrl = new VoiceController(
+      {},
+      {
+        onStateChange: (nextState, detail) => {
+          setControllerState(nextState);
+          if (detail?.message) {
+            setControllerError(detail.message);
+          } else if (nextState === 'listening' || nextState === 'speaking' || nextState === 'idle') {
+            setControllerError('');
+          }
+        },
+        onInterimTranscript: (text) => {
+          setInterimTranscript(text);
+        },
+        onFinalTranscript: (text) => {
+          setInterimTranscript('');
+          appendTranscript('you', text);
+          dispatch({ type: 'UTTERANCE', text, demoToday: demoTodayRef.current });
+        },
+        onVoiceInfo: (info) => {
+          setVoiceInfo(info);
+        },
+      },
+      {
+        lang: initialVoiceLang,
+        continuous: true,
+        maxRetries: 2,
+      }
+    );
+    controllerRef.current = ctrl;
+
+    const refreshVoices = () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const voices = window.speechSynthesis.getVoices();
+        setVoiceInfo(selectTtsVoice(voices, voiceState.slots.lang));
+      }
+    };
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = refreshVoices;
+    }
+
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.onvoiceschanged = null;
+      }
+      ctrl.destroy();
+      controllerRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Sync language changes from AppContext or voiceState
+  useEffect(() => {
+    const target = toVoiceLang(lang);
+    if (target !== voiceState.slots.lang) {
+      dispatch({ type: 'SET_LANG', lang: target });
+    }
+    controllerRef.current?.setLang(target);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      setVoiceInfo(selectTtsVoice(window.speechSynthesis.getVoices(), target));
+    }
+  }, [lang, voiceState.slots.lang]);
+
+  // Sync global stepFree preference
+  useEffect(() => {
+    if (a11y.stepFree !== voiceState.slots.accessibility.stepFree) {
+      dispatch({ type: 'SET_ACCESSIBILITY', prefs: { stepFree: a11y.stepFree } });
+    }
+  }, [a11y.stepFree, voiceState.slots.accessibility.stepFree]);
+
+  // Auto-scroll transcript
+  useEffect(() => {
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [transcript, interimTranscript]);
+
+  // Handle global allowlisted intents emitted by voiceReducer
+  useEffect(() => {
+    const gi = voiceState.activeIntent;
+    if (!gi || gi === lastHandledIntentRef.current) return;
+    lastHandledIntentRef.current = gi;
+
+    switch (gi.intent) {
+      case 'repeat':
+        setSpeakNonce((n) => n + 1);
+        break;
+      case 'pause':
+        controllerRef.current?.pause();
+        setVoiceSessionActive(false);
+        break;
+      case 'resume':
+        setVoiceSessionActive(true);
+        void controllerRef.current?.resume();
+        break;
+      case 'stop':
+        controllerRef.current?.stop();
+        setVoiceSessionActive(false);
+        break;
+      case 'change_lang':
+        setLang(gi.lang);
+        controllerRef.current?.setLang(gi.lang);
+        setSpeakNonce((n) => n + 1);
+        break;
+      case 'navigate':
+        navigate(mapNavigateTarget(gi.target, voiceState.bookingId, activeTripId));
+        break;
+      case 'accessibility_prefs':
+        if (typeof gi.stepFree === 'boolean') {
+          setStepFreeGlobal(gi.stepFree);
+        }
+        appendTranscript('system', 'Accessibility preference updated.');
+        break;
+      case 'read_ticket': {
+        const refId = voiceState.bookingId || trip?.bookingId || activeTripId;
+        const summary = trip
+          ? `Ticket ${trip.bookingId}. ${trip.legs?.[0]?.fromStation || trip.legs?.[0]?.from || ''} to ${trip.legs?.[trip.legs.length - 1]?.toStation || trip.legs?.[trip.legs.length - 1]?.to || ''}, ${trip.date || demoToday}, status ${trip.status || 'active'}.`
+          : refId
+            ? `Active booking reference is ${refId}. Open ticket to inspect full details.`
+            : 'No booked ticket is active yet.';
+        appendTranscript('guide', summary);
+        if (voiceSessionActiveRef.current && !screenReaderRef.current) {
+          void controllerRef.current?.speak(summary, { resumeListening: true });
+        }
+        break;
+      }
+      case 'read_platform_coach': {
+        const leg = trip?.legs?.[0];
+        const msg = leg
+          ? `Service ${leg.serviceId}, coach ${leg.coach}, seat ${leg.seat}.`
+          : 'No active trip coach or platform information loaded yet.';
+        appendTranscript('guide', msg);
+        if (voiceSessionActiveRef.current && !screenReaderRef.current) {
+          void controllerRef.current?.speak(msg, { resumeListening: true });
+        }
+        break;
+      }
+      case 'read_notifications': {
+        const latest = tripEvents[tripEvents.length - 1];
+        const msg = latest
+          ? `Latest update at ${latest.serviceTime || ''}: ${latest.type}.`
+          : 'No trip notifications right now.';
+        appendTranscript('guide', msg);
+        if (voiceSessionActiveRef.current && !screenReaderRef.current) {
+          void controllerRef.current?.speak(msg, { resumeListening: true });
+        }
+        break;
+      }
+      case 'disruption_alternatives':
+        navigate(mapNavigateTarget('my_trips', voiceState.bookingId, activeTripId));
+        break;
+      case 'request_assistance':
+      case 'complaint_draft':
+        navigate('/support');
+        break;
+      case 'food_order':
+        navigate(mapNavigateTarget('services', voiceState.bookingId, activeTripId));
+        break;
+      default:
+        break;
+    }
+  }, [
+    voiceState.activeIntent,
+    voiceState.bookingId,
+    activeTripId,
+    trip,
+    tripEvents,
+    demoToday,
+    navigate,
+    setLang,
+    setStepFreeGlobal,
+    appendTranscript,
+  ]);
+
+  // Speak new guide prompt & resume listening when voice loop is active
+  useEffect(() => {
+    const key = `${speakNonce}:${voiceState.lastSpoken}`;
+    if (!voiceState.lastSpoken || key === lastSpokenKeyRef.current) return;
+    lastSpokenKeyRef.current = key;
+    appendTranscript('guide', voiceState.lastSpoken);
+
+    if (!voiceSessionActive || voiceState.paused || voiceState.stopped) return;
+
+    if (screenReaderMode) {
+      if (controllerRef.current?.getState() !== 'listening') {
+        void controllerRef.current?.startListening();
+      }
+      return;
+    }
+
+    const shouldResume = voiceState.stage !== 'booked';
+    void controllerRef.current?.speak(voiceState.lastSpoken, { resumeListening: shouldResume });
+  }, [
+    voiceState.lastSpoken,
+    voiceState.paused,
+    voiceState.stopped,
+    voiceState.stage,
+    speakNonce,
+    voiceSessionActive,
+    screenReaderMode,
+    appendTranscript,
+  ]);
+
+  // Fetch real numbered 1-5 route options from api.search when core slots are ready
+  useEffect(() => {
+    const { from, to, date, party, classId, mode, accessibility } = voiceState.slots;
+    if (!from || !to || from === to || !date || !party || !classId) return;
+
+    const searchMode = mode === 'bullet' || mode === 'regular' ? mode : 'all';
+    const key = `${from}|${to}|${date}|${party}|${classId}|${searchMode}|${accessibility.stepFree ? 1 : 0}`;
     if (searchKeyRef.current === key) return;
     searchKeyRef.current = key;
+
     let cancelled = false;
-    setTrainBusy(true);
-    setTrainError('');
+    setSearchBusy(true);
+    setSearchError('');
+
     api
-      .search({ from, to, date, mode: 'all', party, sort: 'time' })
+      .search({ from, to, date, mode: searchMode, party, sort: 'time' })
       .then((res) => {
         if (cancelled) return;
-        setJourneys(res.journeys || []);
-        if (!res.journeys?.length) {
-          setTrainError(
-            `No trains match ${stationName(from)} to ${stationName(to)} on this date. Try another date or passenger count.`
+        const journeys = (res.journeys || []).slice(0, 5);
+        setRawJourneys(journeys);
+
+        const mapped: VoiceJourneyOption[] = journeys.map((j, idx) => ({
+          id: j.journeyId || j.id || `opt_${idx + 1}`,
+          serviceIds: j.legs.map((l) => l.serviceId),
+          from: j.legs[0]?.from || from,
+          to: j.legs[j.legs.length - 1]?.to || to,
+          dep: j.dep,
+          arr: j.arr,
+          totalFare: j.doorTotal ?? j.totalFare ?? j.railFare,
+          railFare: j.railFare,
+          doorFare: j.doorTotal,
+          transfers: j.changes ?? Math.max(0, j.legs.length - 1),
+          durationMin: j.durationMinutes,
+          score: j.convenience?.score ?? undefined,
+          why: j.decidingDifference || j.summary,
+          bookable: true,
+          stepFreeOk: j.stepFree !== false,
+        }));
+
+        if (mapped.length === 0 && res.excluded?.length) {
+          const excludedMapped: VoiceJourneyOption[] = res.excluded.slice(0, 5).map((ex, idx) => ({
+            id: ex.journeyId || ex.id || `excluded_${idx + 1}`,
+            serviceIds: ex.services || ['N/A'],
+            from,
+            to,
+            dep: '--:--',
+            arr: '--:--',
+            totalFare: 0,
+            transfers: 0,
+            why: ex.detail || ex.reason,
+            bookable: false,
+            stepFreeOk: true,
+          }));
+          dispatch({ type: 'SET_OPTIONS', options: excludedMapped });
+          setSearchError(
+            `No bookable trains for ${STATION_NAMES[from]} to ${STATION_NAMES[to]} on ${date}.`
+          );
+          return;
+        }
+
+        if (mapped.length === 0) {
+          setSearchError(
+            `No trains found for ${STATION_NAMES[from]} to ${STATION_NAMES[to]} on ${date}.`
           );
         }
+        dispatch({ type: 'SET_OPTIONS', options: mapped });
       })
-      .catch((error: any) => {
+      .catch((err: Error) => {
         if (!cancelled) {
-          setJourneys([]);
-          setTrainError(error?.message || 'Could not load trains. Try again.');
+          setRawJourneys([]);
+          setSearchError(err?.message || 'Could not load train options.');
         }
       })
       .finally(() => {
-        if (!cancelled) setTrainBusy(false);
+        if (!cancelled) setSearchBusy(false);
       });
+
     return () => {
       cancelled = true;
     };
-  }, [step, from, to, date, party]);
+  }, [voiceState.slots]);
 
+  const selectedJourney = useMemo(() => {
+    if (!voiceState.slots.selectedOptionId) return null;
+    return (
+      rawJourneys.find(
+        (j, idx) => (j.journeyId || j.id || `opt_${idx + 1}`) === voiceState.slots.selectedOptionId
+      ) || null
+    );
+  }, [rawJourneys, voiceState.slots.selectedOptionId]);
+
+  // Query real seat availability when an option is selected and we reach seats/stops/review
   useEffect(() => {
-    if (step !== 'seats' || !journey) return;
+    const { date, party = 1, classId = 'CC' } = voiceState.slots;
+    if (!selectedJourney || !date) {
+      setSeatPlans([]);
+      return;
+    }
     let cancelled = false;
     setSeatsBusy(true);
     setSeatsError('');
-    setSeatPlans([]);
+
     Promise.all(
-      journey.legs.map((leg, legIndex) =>
+      selectedJourney.legs.map((leg, legIndex) =>
         api
           .seats(leg.serviceId, leg.from, leg.to, date, classId)
           .then((res) => ({ leg, legIndex, res }))
@@ -426,806 +634,692 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
           };
         });
         setSeatPlans(plans);
-        if (plans.some((plan) => plan.picks.length < party)) {
+        if (plans.some((p) => p.picks.length < party)) {
           setSeatsError(
-            `Only ${Math.min(...plans.map((plan) => plan.picks.length))} seats could be suggested together in ${classId}. Try another class, train or passenger count.`
+            `Only ${Math.min(...plans.map((p) => p.picks.length))} seat(s) available together in ${classId}.`
           );
         }
       })
-      .catch((error: any) => {
-        if (!cancelled) setSeatsError(error?.message || 'Seat availability is unavailable.');
+      .catch((err: Error) => {
+        if (!cancelled) setSeatsError(err?.message || 'Could not load seat availability.');
       })
       .finally(() => {
         if (!cancelled) setSeatsBusy(false);
       });
+
     return () => {
       cancelled = true;
     };
-  }, [step, journey, date, classId, party, seatRound, scenario?.defaultSeat]);
+  }, [selectedJourney, voiceState.slots.date, voiceState.slots.party, voiceState.slots.classId, seatRound, scenario?.defaultSeat]);
 
-  const sharedSeats = useMemo(() => seatPlans.flatMap((plan) => plan.picks), [seatPlans]);
+  const sharedSeats = useMemo(() => seatPlans.flatMap((p) => p.picks), [seatPlans]);
   const seatsComplete =
-    seatPlans.length > 0 && seatPlans.every((plan) => plan.picks.length === party);
+    seatPlans.length > 0 &&
+    seatPlans.every((p) => p.picks.length === (voiceState.slots.party || 1));
 
-  const syncSharedState = () => {
-    if (!journey) return;
-    try {
-      sessionStorage.setItem('mahsr_selected_journey', JSON.stringify(journey));
-      sessionStorage.setItem('mahsr_party', String(party));
-      sessionStorage.setItem('mahsr_date', date);
-      sessionStorage.setItem('mahsr_search_date', date);
-      sessionStorage.setItem('mahsr_first_mile', firstMileMode === 'station' ? 'station' : firstMileMode);
-      sessionStorage.setItem('mahsr_last_mile', lastMileMode === 'none' ? 'none' : lastMileMode);
-      sessionStorage.setItem('mahsr_pickup_place', pickupPlace);
-      sessionStorage.setItem('mahsr_dropoff_place', dropoffPlace);
-      sessionStorage.setItem('mahsr_passenger_name', user?.name || 'Demo passenger');
-      sessionStorage.setItem(
-        'mahsr_class_by_leg',
-        JSON.stringify(Object.fromEntries(journey.legs.map((_, index) => [index, classId])))
-      );
-      if (sharedSeats.length > 0) {
-        sessionStorage.setItem('mahsr_seats', JSON.stringify(sharedSeats));
-        sessionStorage.setItem('mahsr_seat', `${sharedSeats[0].coach}/${sharedSeats[0].seat}`);
-      }
-    } catch {
-      // Session storage can be unavailable; the wizard still books directly.
-    }
-  };
-
-  const goTo = (next: StepId) => {
-    if (next === 'train' && from === to) return;
-    if (next === 'review') syncSharedState();
-    setStep(next);
-  };
-
-  const pickJourney = (option: JourneyOption) => {
-    setJourney(option);
-    setSeatPlans([]);
-    setSeatRound(0);
-    setConfirmed(false);
-    setStep('class');
-  };
-
-  const chooseClass = (next: ClassId) => {
-    setClassId(next);
-    setSeatPlans([]);
-    setSeatRound(0);
-    setConfirmed(false);
-    setStep('seats');
-  };
-
-  const mileageText = (option: any, modeLabel: string) => {
-    if (!option) return modeLabel;
-    if (option.leaveBy) return `${modeLabel} · leave by ${option.leaveBy}`;
-    if (option.homeArrival) return `${modeLabel} · home by ${option.homeArrival}`;
-    return modeLabel;
-  };
-
-  const firstMileOption = journey?.firstMileOption;
-  const lastMileOption = journey?.lastMileOption;
-
-  const pickupScheduleTime =
-    schedulePickup && (firstMileOption?.leaveBy || journey?.legs[0]?.dep)
-      ? subtractMinutes(firstMileOption?.leaveBy || journey?.legs[0]?.dep, leadMinutes)
-      : null;
-
-  const payNow = async () => {
-    if (!journey || !seatsComplete) {
-      setPayError('Choose seats before paying.');
-      return;
-    }
-    if (!confirmed) {
-      setPayError('Tick the confirmation box to confirm this booking.');
-      return;
-    }
-    setPaying(true);
-    setPayError('');
-    syncSharedState();
-    try {
-      const holdSpecs = sharedSeats.flatMap((pick) => {
-        const leg = journey.legs.find((item) => item.serviceId === pick.serviceId);
-        return (pick.segments.length ? pick.segments : [0]).map((segmentIndex) => ({
-          serviceId: pick.serviceId,
-          segmentIndex,
-          coach: pick.coach,
-          seat: pick.seat,
-          classId,
-          from: leg?.from,
-          to: leg?.to,
-          dep: leg?.dep,
-          arr: leg?.arr,
-        }));
-      });
-      const hold = await api.hold({
-        journeyId: journey.journeyId || journey.legs.map((leg) => leg.serviceId).join('->'),
-        revision: 1,
-        seats: holdSpecs,
-        ownerSession: sessionId,
-        ttlMinutes: 10,
-        idempotencyKey: holdKeyRef.current,
-        date,
-      });
-      const passengers = Array.from({ length: party }, (_, index) => ({
-        name: `${user?.name || 'Demo passenger'}${party > 1 ? ` (${index + 1})` : ''}`,
-      }));
-      const booking = await api.book({
-        holdId: hold.holdId,
-        ownerSession: sessionId,
-        passengers,
-        idempotencyKey: bookKeyRef.current,
-        firstMileMode: firstMileMode === 'cab' ? 'cab' : firstMileMode === 'bus' ? 'bus' : undefined,
-        lastMileMode: lastMileMode === 'cab' ? 'cab' : lastMileMode === 'bus' ? 'bus' : undefined,
-      });
-      setActiveTripId(booking.bookingId);
-      setBookingOwner(booking.bookingId, user);
-      const plan = {
-        pickup: pickupPlace.trim(),
-        dropoff: dropoffPlace.trim(),
-        scheduleEnabled: schedulePickup,
-        leadMinutes,
-        pickupTime: pickupScheduleTime,
-        savedAt: new Date().toISOString(),
-      };
-      saveStopPlaces(user, plan);
-      saveBookingStops(booking.bookingId, plan);
-      say(`Booking confirmed. Reference ${booking.bookingId.slice(0, 10)}. Opening your ticket now.`);
-      navigate('/ticket/' + booking.bookingId);
-    } catch (error: any) {
-      const message = error?.message || 'Booking failed.';
-      if (/conflict|taken|expired|not found/i.test(message)) {
-        holdKeyRef.current = 'hold_' + crypto.randomUUID();
-        bookKeyRef.current = 'bk_' + crypto.randomUUID();
-      }
-      setPayError(`${message} You can retry; duplicate bookings are prevented.`);
-    } finally {
-      setPaying(false);
-    }
-  };
-
-  const handleAnswer = async (raw: string) => {
-    const text = raw.trim();
-    if (!text || busy) return;
-    addUser(text);
-    setInput('');
-    setBusy(true);
-    let parsed: ParsedFields = parseLocalAnswer(text);
-    let spoken = '';
-    try {
-      const res = await api.guide({ query: text });
-      setProvider(res.provider === 'rules' ? 'rules' : 'llm');
-      parsed = { ...parsed, ...(res.parsedFields || {}) };
-      spoken = (res.spoken || '').trim();
-    } catch {
-      setProvider('local');
-      spoken = '';
-    }
-
-    if (step === 'route') {
-      const validFrom =
-        parsed.from && STATIONS.some((station) => station.code === parsed.from) ? parsed.from : null;
-      const validTo =
-        parsed.to && STATIONS.some((station) => station.code === parsed.to) ? parsed.to : null;
-      if (validFrom) setFrom(validFrom);
-      if (validTo) setTo(validTo);
-      if (validFrom || validTo) resetBookingAfterChange();
-      if ((parsed.from && !validFrom) || (parsed.to && !validTo)) {
-        say('Only Boisar, Surat and Ahmedabad can be booked in this demo. Which of those should I use?');
-      } else if (!validFrom && !validTo) {
-        say('Tell me the two stations, for example Boisar to Ahmedabad.');
-      } else if (validFrom && !validTo) {
-        say(`Starting from ${stationName(validFrom)}. Where are you going?`);
-      } else if (!validFrom && validTo) {
-        say(`Going to ${stationName(validTo)}. Where are you travelling from?`);
-      } else if (validFrom === validTo) {
-        say('Origin and destination must be different. Which two stations should I use?');
-      } else if (validFrom && validTo) {
-        if (parsed.date) setDate(parsed.date);
-        if (parsed.party) setParty(Math.max(1, Math.min(6, parsed.party)));
-        if (parsed.classId === 'EC' || parsed.classId === 'CC') setClassId(parsed.classId);
-        if (parsed.date && parsed.party) {
-          setStep('train');
-          say(`Got it: ${stationName(validFrom)} to ${stationName(validTo)}, ${parsed.date}, ${parsed.party} passenger(s). Looking up trains.`);
-        } else if (parsed.date) {
-          setStep('party');
-          say(`Got it: ${stationName(validFrom)} to ${stationName(validTo)}. How many passengers?`);
-        } else {
-          setStep('date');
-          say(`${stationName(validFrom)} to ${stationName(validTo)}. Which date?`);
-        }
-      }
-    } else if (step === 'date') {
-      if (parsed.date) {
-        chooseDate(parsed.date);
-        if (parsed.party) {
-          chooseParty(parsed.party);
-          setStep('train');
-          say(`${parsed.date} for ${parsed.party} passenger(s). Looking up trains.`);
-        } else {
-          setStep('party');
-          say(`${parsed.date} noted. How many passengers?`);
-        }
-      } else if (spoken) {
-        say(spoken);
-      } else {
-        say('Please say 28, 29 or 30 January, or choose a date below.');
-      }
-    } else if (step === 'party') {
-      if (parsed.party) {
-        chooseParty(parsed.party);
-        setStep('train');
-        say(`${parsed.party} passenger(s). Looking up trains.`);
-      } else if (spoken) {
-        say(spoken);
-      } else {
-        say('How many passengers? You can say one to six, or choose below.');
-      }
-    } else if (step === 'train') {
-      const indexMatch = /first|1st|^1$|option one/.test(text.toLowerCase())
-        ? 0
-        : /second|2nd|^2$|option two/.test(text.toLowerCase())
-          ? 1
-          : /third|3rd|^3$|option three/.test(text.toLowerCase())
-            ? 2
-            : /fourth|4th|^4$|option four/.test(text.toLowerCase())
-              ? 3
-              : -1;
-      const option = indexMatch >= 0 ? journeys[indexMatch] : null;
-      if (option) {
-        pickJourney(option);
-        say(`Selected ${option.legs.map((leg) => leg.serviceId).join(' to ')}. Choose a travel class.`);
-      } else if (spoken) {
-        say(spoken);
-      } else {
-        say('Say first, second, third or fourth to choose a train, or tap an option below.');
-      }
-    } else if (step === 'class') {
-      const nextClass = parsed.classId === 'EC' || parsed.classId === 'CC' ? parsed.classId : null;
-      if (nextClass) {
-        chooseClass(nextClass);
-        say(`${nextClass === 'EC' ? 'Executive Chair Car' : 'Chair Car'} selected. Checking seats.`);
-      } else if (spoken) {
-        say(spoken);
-      } else {
-        say('Say chair car or executive chair car, or choose below.');
-      }
-    } else if (step === 'seats') {
-      const lower = text.toLowerCase();
-      if (/accept|yes|ok|use these|suggested/.test(lower) && seatsComplete) {
-        goTo('stops');
-        say('Seats selected. Confirm pickup and drop-off next.');
-      } else if (/next|other|different/.test(lower)) {
-        setSeatRound((round) => round + 1);
-        say('Trying another set of seats.');
-      } else if (/map|choose myself|manual/.test(lower)) {
-        syncSharedState();
-        navigate('/seat');
-      } else if (spoken) {
-        say(spoken);
-      } else {
-        say('Say accept to use the suggested seats, or choose different seats.');
-      }
-    } else if (step === 'stops') {
-      const lower = text.toLowerCase();
-      if (lower.includes('cab') || lower.includes('taxi')) {
-        setFirstMileMode('cab');
-        say('First mile set to cab. Update the address fields if needed, then continue.');
-      } else if (lower.includes('bus')) {
-        setFirstMileMode('bus');
-        say('First mile set to the demo local bus.');
-      } else if (lower.includes('station') || lower.includes('already')) {
-        setFirstMileMode('station');
-        say('First mile set to already at the station.');
-      } else if (lower.includes('confirm') || lower.includes('continue') || lower.includes('next')) {
-        goTo('review');
-        say('Review your booking, then pay with demo money.');
-      } else {
-        say('Edit the pickup and drop-off addresses below, choose bus or cab, then continue to review.');
-      }
-    } else if (step === 'review') {
-      if (/confirm|yes|book|pay/.test(text.toLowerCase())) {
-        setConfirmed(true);
-        setPayError('');
-        say('Confirmation ticked. Press Pay demo to finish the booking.');
-      } else if (spoken) {
-        say(spoken);
-      } else {
-        say('Tick the confirmation box below, then press Pay demo.');
-      }
-    }
-    setBusy(false);
-  };
-
+  // Execute api.hold + api.book ONLY after explicit unambiguous confirmation (readyToBook === true)
   useEffect(() => {
-    if (logRef.current) {
-      logRef.current.scrollTop = logRef.current.scrollHeight;
-    }
-  }, [messages]);
+    if (!voiceState.readyToBook || bookingInFlightRef.current) return;
+    bookingInFlightRef.current = true;
+    dispatch({ type: 'CLEAR_READY_TO_BOOK' });
 
-  const missingSeats = seatPlans.some((plan) => plan.picks.length < party);
+    const runBooking = async () => {
+      if (!selectedJourney || !seatsComplete) {
+        setBookingError('Seats are not ready yet. Please select or accept seats first.');
+        bookingInFlightRef.current = false;
+        return;
+      }
+
+      setBookingBusy(true);
+      setBookingError('');
+      const { party = 1, classId = 'CC', date = demoToday, firstMile = 'bus', lastMile = 'bus' } =
+        voiceState.slots;
+
+      try {
+        const holdSpecs = sharedSeats.flatMap((pick) => {
+          const leg = selectedJourney.legs.find((item) => item.serviceId === pick.serviceId);
+          return (pick.segments.length ? pick.segments : [0]).map((segmentIndex) => ({
+            serviceId: pick.serviceId,
+            segmentIndex,
+            coach: pick.coach,
+            seat: pick.seat,
+            classId,
+            from: leg?.from,
+            to: leg?.to,
+            dep: leg?.dep,
+            arr: leg?.arr,
+          }));
+        });
+
+        const hold = await api.hold({
+          journeyId:
+            selectedJourney.journeyId || selectedJourney.legs.map((l) => l.serviceId).join('->'),
+          revision: voiceState.draftRevision,
+          seats: holdSpecs,
+          ownerSession: sessionId,
+          ttlMinutes: 10,
+          idempotencyKey: holdKeyRef.current,
+          date,
+        });
+
+        dispatch({
+          type: 'SET_HOLD',
+          holdId: hold.holdId,
+          expiresAt: String(hold.expiresAt),
+        });
+
+        const passengers = Array.from({ length: party }, (_, idx) => ({
+          name: `${voiceState.slots.passengerName || user?.name || 'Demo passenger'}${
+            party > 1 ? ` (${idx + 1})` : ''
+          }`,
+          stepFree: voiceState.slots.accessibility.stepFree,
+        }));
+
+        const booking = await api.book({
+          holdId: hold.holdId,
+          ownerSession: sessionId,
+          passengers,
+          idempotencyKey: bookKeyRef.current,
+          firstMileMode: firstMile === 'cab' ? 'cab' : firstMile === 'bus' ? 'bus' : undefined,
+          lastMileMode: lastMile === 'cab' ? 'cab' : lastMile === 'bus' ? 'bus' : undefined,
+        });
+
+        setActiveTripId(booking.bookingId);
+        setBookingOwner(booking.bookingId, user);
+        const firstMileDep = selectedJourney.firstMileOption?.leaveBy || selectedJourney.legs[0]?.dep;
+        const plan = {
+          pickup: pickupPlace.trim(),
+          dropoff: dropoffPlace.trim(),
+          scheduleEnabled: schedulePickup,
+          leadMinutes,
+          pickupTime:
+            schedulePickup && firstMileDep ? subtractMinutes(firstMileDep, leadMinutes) : null,
+          savedAt: new Date().toISOString(),
+        };
+        saveStopPlaces(user, plan);
+        saveBookingStops(booking.bookingId, plan);
+
+        dispatch({ type: 'SET_BOOKED', bookingId: booking.bookingId });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Simulated booking failed.';
+        if (/conflict|taken|expired|not found/i.test(msg)) {
+          holdKeyRef.current = 'hold_' + crypto.randomUUID();
+          bookKeyRef.current = 'bk_' + crypto.randomUUID();
+          dispatch({ type: 'HOLD_EXPIRED' });
+        }
+        setBookingError(msg);
+      } finally {
+        setBookingBusy(false);
+        bookingInFlightRef.current = false;
+      }
+    };
+
+    void runBooking();
+  }, [
+    voiceState.readyToBook,
+    voiceState.slots,
+    voiceState.draftRevision,
+    selectedJourney,
+    seatsComplete,
+    sharedSeats,
+    sessionId,
+    user,
+    demoToday,
+    pickupPlace,
+    dropoffPlace,
+    schedulePickup,
+    leadMinutes,
+    setActiveTripId,
+  ]);
+
+  // Unified text + voice validation pipeline
+  const submitUtterance = (raw: string) => {
+    const cleaned = raw.trim();
+    if (!cleaned) return;
+    setTextInput('');
+    appendTranscript('you', cleaned);
+    dispatch({ type: 'UTTERANCE', text: cleaned, demoToday });
+  };
+
+  const handleStartVoice = () => {
+    if (dictation.status === 'listening') dictation.abort();
+    setControllerError('');
+    setVoiceSessionActive(true);
+    if (voiceState.stage === 'booked') {
+      dispatch({ type: 'RESET' });
+      holdKeyRef.current = 'hold_' + crypto.randomUUID();
+      bookKeyRef.current = 'bk_' + crypto.randomUUID();
+    } else if (voiceState.paused || voiceState.stopped) {
+      dispatch({ type: 'UTTERANCE', text: 'resume', demoToday });
+    }
+    setSpeakNonce((n) => n + 1);
+  };
+
+  const handlePauseVoice = () => {
+    controllerRef.current?.pause();
+    setVoiceSessionActive(false);
+    dispatch({ type: 'UTTERANCE', text: 'pause', demoToday });
+  };
+
+  const handleResumeVoice = () => {
+    setVoiceSessionActive(true);
+    dispatch({ type: 'UTTERANCE', text: 'resume', demoToday });
+    void controllerRef.current?.resume();
+  };
+
+  const handleStopVoice = () => {
+    controllerRef.current?.stop();
+    setVoiceSessionActive(false);
+    dispatch({ type: 'UTTERANCE', text: 'stop', demoToday });
+  };
+
+  const handleRepeat = () => {
+    setSpeakNonce((n) => n + 1);
+  };
+
+  const handleReset = () => {
+    controllerRef.current?.stop();
+    setVoiceSessionActive(false);
+    setRawJourneys([]);
+    setSeatPlans([]);
+    setBookingError('');
+    searchKeyRef.current = '';
+    holdKeyRef.current = 'hold_' + crypto.randomUUID();
+    bookKeyRef.current = 'bk_' + crypto.randomUUID();
+    dispatch({ type: 'RESET' });
+    setTranscript([
+      { id: msgIdRef.current++, role: 'guide', text: 'Where are you departing from?' },
+    ]);
+  };
+
+  const currentStageIdx = STAGE_STEPS.findIndex((s) => s.id === voiceState.stage);
+  const classMultiplier =
+    scenario?.classes?.find((c) => c.id === voiceState.slots.classId)?.fareMultiplier ??
+    (voiceState.slots.classId === 'EC' ? 2 : 1);
+  const estimatedRailTotal = Math.round(
+    (selectedJourney?.railFare || 0) * classMultiplier * (voiceState.slots.party || 1)
+  );
 
   return (
-    <div className="wrap guided-page">
-      <header className="guided-head">
+    <div className="container guided-page">
+      <div className="guided-head">
         <div>
-          <span className="eyebrow">Voice guide</span>
-          <h1>Book a ticket with the voice guide</h1>
+          <span className="eyebrow">Hands-Free Voice Booking (Demo)</span>
+          <h1>Voice Booking Assistant</h1>
           <p>
-            Type or speak. I will ask only for what is missing, then hold seats and take a demo
-            payment. Provider credentials stay on the server; rules keep working if the assistant or
-            speech is unavailable.
+            Speak naturally or type below. Demo window: 28–30 Jan 2027 (IST). Simulated booking
+            only — no real payment or live rail ticket is issued.
           </p>
         </div>
+
         <div className="guided-head-meta">
-          <span className="guided-chip">{provider === 'llm' ? 'LLM assisted' : provider === 'rules' ? 'Assistant rules' : provider === 'local' ? 'Built-in rules' : 'Ready'}</span>
-          <span className="guided-chip">Simulated {clock} IST</span>
+          <span className={`guided-status guided-status--${controllerState}`}>
+            <Icon name={controllerState === 'listening' ? 'mic' : 'audio'} size={18} />
+            <span>{controllerStateLabel(controllerState)}</span>
+          </span>
+          <label className="guided-lang-select">
+            <span>Voice language</span>
+            <select
+              value={voiceState.slots.lang}
+              onChange={(e) => {
+                const next = e.target.value as VoiceLang;
+                setLang(next);
+                dispatch({ type: 'SET_LANG', lang: next });
+                controllerRef.current?.setLang(next);
+              }}
+            >
+              {LANG_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
-      </header>
+      </div>
+
+      {/* Visible booking progress */}
+      <ol className="guided-progress" aria-label="Booking progress">
+        {STAGE_STEPS.map((st, idx) => {
+          const isCurrent = st.id === voiceState.stage;
+          const isDone = idx < currentStageIdx || voiceState.stage === 'booked';
+          return (
+            <li
+              key={st.id}
+              className={isDone ? 'is-done' : undefined}
+              aria-current={isCurrent ? 'step' : undefined}
+            >
+              <span>{idx + 1}</span>
+              {st.label}
+            </li>
+          );
+        })}
+      </ol>
 
       <div className="guided-layout">
-        <section className="panel guided-step" aria-labelledby="guided-step-title">
-          <div className="panel-head">
-            <div>
-              <span className="eyebrow">Step {stepIndex + 1} of {STEPS.length}</span>
-              <h2 id="guided-step-title">{STEPS[stepIndex]?.label}</h2>
+        <div className="guided-main">
+          {/* Prominent current question */}
+          <section className="card guided-question-card" aria-labelledby="current-question-heading">
+            <div className="guided-question-head">
+              <span className="guided-stage-tag">
+                Stage: {STAGE_STEPS[currentStageIdx]?.label || voiceState.stage}
+              </span>
+              <span className="guided-voice-cap">
+                {recognitionSupported ? 'Browser mic ready' : 'Mic unavailable (type below)'} · TTS:{' '}
+                {voiceInfo.targetLang}{' '}
+                {voiceInfo.availableForLang ? '(voice available)' : '(fallback voice)'}
+              </span>
             </div>
-            {stepIndex > 0 && (
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => goTo(STEPS[stepIndex - 1].id)}
-                disabled={paying}
-              >
-                Back
-              </button>
-            )}
-          </div>
 
-          <ol className="guided-progress" aria-label="Guided booking progress">
-            {STEPS.map((entry, index) => (
-              <li
-                key={entry.id}
-                className={index < stepIndex ? 'is-done' : undefined}
-                aria-current={entry.id === step ? 'step' : undefined}
-              >
-                <span aria-hidden="true">{index < stepIndex ? '✓' : index + 1}</span>
-                {entry.label}
-              </li>
-            ))}
-          </ol>
+            <h2 id="current-question-heading" className="guided-current-question">
+              {voiceState.lastSpoken}
+            </h2>
 
-          <div className="guided-prompt">
-            <p role="status">{prompt}</p>
-            <button
-              type="button"
-              className="btn-outline"
-              onClick={() => (speaking ? stopSpeaking() : speak(prompt))}
-              disabled={!ttsSupported}
-            >
-              {speaking ? 'Stop reading' : 'Read aloud'}
-            </button>
-            {!ttsSupported && <small>Speech playback is unavailable in this browser; the text prompt stays visible.</small>}
-          </div>
+            <div className="guided-live-region" aria-live="polite" aria-atomic="true">
+              {interimTranscript ? (
+                <p className="guided-interim">Hearing: “{interimTranscript}”</p>
+              ) : controllerState === 'listening' ? (
+                <p className="guided-interim">Listening for your answer or command…</p>
+              ) : null}
+            </div>
 
-          {step === 'route' && (
-            <div className="guided-controls">
-              <div className="guided-route">
-                <label>
-                  From
-                  <select value={from} onChange={(event) => chooseRoute(event.target.value, to)}>
-                    {STATIONS.map((station) => (
-                      <option key={station.code} value={station.code}>
-                        {station.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+            {controllerError ? (
+              <p className="guided-alert guided-alert--warn" role="status">
+                <Icon name="alert" size={18} />
+                <span>{controllerError}</span>
+              </p>
+            ) : null}
+
+            <div className="guided-controls-bar">
+              {!voiceSessionActive || voiceState.paused || voiceState.stopped ? (
                 <button
                   type="button"
-                  className="btn-ghost"
-                  aria-label="Swap origin and destination"
-                  onClick={() => chooseRoute(to, from)}
+                  className="btn btn-primary"
+                  onClick={voiceState.paused ? handleResumeVoice : handleStartVoice}
                 >
-                  ⇄
+                  <Icon name="mic" size={18} />
+                  <span>{voiceState.paused ? 'Resume voice' : 'Start voice booking'}</span>
                 </button>
-                <label>
-                  To
-                  <select value={to} onChange={(event) => chooseRoute(from, event.target.value)}>
-                    {STATIONS.map((station) => (
-                      <option key={station.code} value={station.code}>
-                        {station.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <p className="guided-note">
-                Bullet services stop at Mumbai BKC, Boisar, Surat and Ahmedabad. Local trains cover
-                the other corridor stations.
-              </p>
+              ) : (
+                <button type="button" className="btn btn-outline" onClick={handlePauseVoice}>
+                  <Icon name="audio-off" size={18} />
+                  <span>Pause</span>
+                </button>
+              )}
+
+              <button type="button" className="btn btn-outline" onClick={handleRepeat}>
+                <Icon name="audio" size={18} />
+                <span>Repeat</span>
+              </button>
+
               <button
                 type="button"
-                className="btn"
-                disabled={from === to}
-                onClick={() => goTo('date')}
+                className="btn btn-outline"
+                onClick={() => dispatch({ type: 'UTTERANCE', text: 'go back', demoToday })}
+                disabled={voiceState.historyStack.length === 0}
               >
-                Continue
+                <Icon name="chevron-left" size={18} />
+                <span>Go back</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={handleStopVoice}
+                disabled={!voiceSessionActive && controllerState === 'idle'}
+              >
+                <Icon name="close" size={18} />
+                <span>Stop</span>
+              </button>
+
+              <button type="button" className="btn btn-ghost" onClick={handleReset}>
+                Start over
               </button>
             </div>
-          )}
 
-          {step === 'date' && (
-            <div className="guided-controls">
-              <div className="guided-options">
-                {DATES.map((entry) => (
-                  <button
-                    key={entry.value}
-                    type="button"
-                    className="booking-choice"
-                    aria-pressed={date === entry.value}
-                    onClick={() => chooseDate(entry.value)}
-                  >
-                    <strong>{entry.label}</strong>
-                    <span>2027</span>
-                  </button>
-                ))}
+            <label className="guided-sr-toggle">
+              <input
+                type="checkbox"
+                checked={screenReaderMode}
+                onChange={(e) => setScreenReaderMode(e.target.checked)}
+              />
+              <span>Screen-reader mode (silence browser TTS to avoid double speech)</span>
+            </label>
+          </section>
+
+          {/* Confirmed / extracted slots summary */}
+          <section className="card guided-slots-card" aria-label="Journey details">
+            <h3>Selected journey details</h3>
+            <dl className="guided-slots-grid">
+              <div>
+                <dt>From</dt>
+                <dd>{voiceState.slots.from ? `${STATION_NAMES[voiceState.slots.from]} (${voiceState.slots.from})` : 'Not set'}</dd>
               </div>
-              <button type="button" className="btn" onClick={() => goTo('party')}>
-                Continue
-              </button>
-            </div>
-          )}
-
-          {step === 'party' && (
-            <div className="guided-controls">
-              <div className="guided-options guided-options--compact">
-                {[1, 2, 3, 4].map((count) => (
-                  <button
-                    key={count}
-                    type="button"
-                    className="booking-choice"
-                    aria-pressed={party === count}
-                    onClick={() => chooseParty(count)}
-                  >
-                    <strong>{count}</strong>
-                    <span>{count === 1 ? 'passenger' : 'passengers'}</span>
-                  </button>
-                ))}
+              <div>
+                <dt>To</dt>
+                <dd>{voiceState.slots.to ? `${STATION_NAMES[voiceState.slots.to]} (${voiceState.slots.to})` : 'Not set'}</dd>
               </div>
-              <button type="button" className="btn" onClick={() => goTo('train')}>
-                Find trains
-              </button>
-            </div>
-          )}
-
-          {step === 'train' && (
-            <div className="guided-controls">
-              {trainBusy && <p role="status">Loading trains…</p>}
-              {trainError && (
-                <div className="status error" role="alert">
-                  {trainError}
-                  <button type="button" className="btn-outline guided-inline" onClick={() => { searchKeyRef.current = ''; setStep('route'); }}>
-                    Change route
-                  </button>
-                </div>
-              )}
-              <div className="guided-trains">
-                {journeys.map((option, index) => (
-                  <button
-                    key={option.journeyId || option.legs.map((leg) => leg.serviceId).join('->') || index}
-                    type="button"
-                    className="guided-train"
-                    aria-pressed={journey?.journeyId === option.journeyId}
-                    onClick={() => pickJourney(option)}
-                  >
-                    <span className="guided-train-index">{index + 1}</span>
-                    <span>
-                      <strong>
-                        {option.legs.map((leg) => leg.serviceId).join(' → ')}
-                        {option.changes > 0 ? ` · ${option.changes} change${option.changes > 1 ? 's' : ''}` : ' · Direct'}
-                      </strong>
-                      <small>
-                        {option.legs.map((leg) => (leg.railType === 'bullet' ? 'Bullet' : 'Local')).join(' + ')}
-                        {' · '}
-                        {option.dep}–{option.arr} · ₹{option.railFare}
-                      </small>
-                    </span>
-                  </button>
-                ))}
+              <div>
+                <dt>Date (IST)</dt>
+                <dd>{voiceState.slots.date || 'Not set'}</dd>
               </div>
-              {!trainBusy && !trainError && journeys.length === 0 && (
-                <p className="guided-note">No trains found. Change the route or date.</p>
-              )}
-            </div>
-          )}
-
-          {step === 'class' && (
-            <div className="guided-controls">
-              <div className="guided-options">
-                {(scenario?.classes || [
-                  { id: 'CC', name: 'Chair Car', fareMultiplier: 1 },
-                  { id: 'EC', name: 'Executive Chair Car', fareMultiplier: 2 },
-                ]).map((travelClass) => (
-                  <button
-                    key={travelClass.id}
-                    type="button"
-                    className="booking-choice"
-                    aria-pressed={classId === travelClass.id}
-                    onClick={() => chooseClass(travelClass.id as ClassId)}
-                  >
-                    <strong>{travelClass.name}</strong>
-                    <span>{travelClass.id} · {travelClass.fareMultiplier}× fare</span>
-                  </button>
-                ))}
+              <div>
+                <dt>Passengers</dt>
+                <dd>{voiceState.slots.party ? `${voiceState.slots.party}` : 'Not set'}</dd>
               </div>
-            </div>
-          )}
+              <div>
+                <dt>Class</dt>
+                <dd>{voiceState.slots.classId || 'Not set'}</dd>
+              </div>
+              <div>
+                <dt>Accessibility</dt>
+                <dd>{voiceState.slots.accessibility.stepFree ? 'Step-free required' : 'Standard'}</dd>
+              </div>
+            </dl>
+          </section>
 
-          {step === 'seats' && (
-            <div className="guided-controls">
-              {seatsBusy && <p role="status">Checking seats…</p>}
-              {seatsError && <p className="status warn" role="alert">{seatsError}</p>}
-              {seatPlans.map((plan) => (
-                <div key={plan.legIndex} className="guided-seat-plan">
-                  <strong>
-                    {plan.serviceId} · {stationName(plan.from)} to {stationName(plan.to)}
-                  </strong>
-                  <p>
-                    {plan.picks.length
-                      ? plan.picks.map((pick) => `${pick.coach} seat ${pick.seat}`).join(', ')
-                      : 'No seats found'}
-                  </p>
-                </div>
-              ))}
+          {/* Pending confirmation safety gate */}
+          {voiceState.pendingConfirmation ? (
+            <section className="card guided-confirm-gate" aria-live="assertive">
+              <h3>Confirmation required</h3>
+              <p>{voiceState.pendingConfirmation.summary}</p>
               <div className="guided-actions">
                 <button
                   type="button"
-                  className="btn"
-                  disabled={seatsBusy || missingSeats || seatPlans.length === 0}
-                  onClick={() => {
-                    goTo('stops');
-                    say('Seats selected. Confirm pickup and drop-off next.');
-                  }}
+                  className="btn btn-primary"
+                  onClick={() => submitUtterance('confirm booking')}
+                  disabled={bookingBusy}
                 >
-                  Use these seats
+                  <Icon name="check" size={18} />
+                  <span>{bookingBusy ? 'Booking…' : 'Confirm'}</span>
                 </button>
                 <button
                   type="button"
-                  className="btn-outline"
-                  onClick={() => setSeatRound((round) => round + 1)}
-                  disabled={seatsBusy}
+                  className="btn btn-outline"
+                  onClick={() => submitUtterance('cancel')}
+                  disabled={bookingBusy}
                 >
-                  Different seats
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => {
-                    syncSharedState();
-                    navigate('/seat');
-                  }}
-                >
-                  Open full seat map
+                  <span>Cancel (do not submit)</span>
                 </button>
               </div>
-            </div>
-          )}
+            </section>
+          ) : null}
 
-          {step === 'stops' && (
-            <div className="guided-controls">
+          {/* Numbered 1-5 real route options from api.search */}
+          {voiceState.options.length > 0 || searchBusy || searchError ? (
+            <section className="card" aria-label="Available route options">
+              <div className="guided-section-head">
+                <h3>Route options (1–{voiceState.options.length})</h3>
+                {searchBusy ? <span className="guided-note">Searching…</span> : null}
+              </div>
+              {searchError ? (
+                <p className="guided-alert guided-alert--warn">{searchError}</p>
+              ) : null}
+              <div className="guided-trains">
+                {voiceState.options.map((opt, idx) => {
+                  const selected = voiceState.slots.selectedOptionId === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className="guided-train"
+                      aria-pressed={selected}
+                      disabled={!opt.bookable}
+                      onClick={() => submitUtterance(`option ${idx + 1}`)}
+                    >
+                      <span className="guided-train-index">{idx + 1}</span>
+                      <div className="guided-train-body">
+                        <strong>
+                          {opt.serviceIds.join(' + ')} · {opt.dep} → {opt.arr}
+                        </strong>
+                        <small>
+                          {opt.bookable
+                            ? `Door/Total ₹${opt.totalFare}${opt.railFare ? ` (Rail ₹${opt.railFare})` : ''} · ${opt.transfers} transfer(s)${opt.score ? ` · Score ${opt.score}` : ''}`
+                            : `Planning only — ${opt.why || 'not bookable'}`}
+                        </small>
+                        {opt.why && opt.bookable ? <small>{opt.why}</small> : null}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
+          {/* Seat availability & suggested seats */}
+          {selectedJourney && (voiceState.stage === 'seats' || seatPlans.length > 0) ? (
+            <section className="card" aria-label="Seat suggestion">
+              <h3>Suggested seats ({voiceState.slots.classId || 'CC'})</h3>
+              {seatsBusy ? <p className="guided-note">Checking live seat map…</p> : null}
+              {seatsError ? <p className="guided-alert guided-alert--warn">{seatsError}</p> : null}
+              <div className="guided-seat-list">
+                {seatPlans.map((plan) => (
+                  <div key={plan.legIndex} className="guided-seat-plan">
+                    <strong>
+                      {plan.serviceId} ({plan.from} → {plan.to})
+                    </strong>
+                    <p>
+                      {plan.picks.length
+                        ? plan.picks.map((p) => `${p.coach}/${p.seat}`).join(', ')
+                        : 'No contiguous seats found'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              {voiceState.stage === 'seats' ? (
+                <div className="guided-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!seatsComplete || seatsBusy}
+                    onClick={() => submitUtterance('accept seats')}
+                  >
+                    Accept suggested seats
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    disabled={seatsBusy}
+                    onClick={() => {
+                      setSeatRound((r) => r + 1);
+                      submitUtterance('other seats');
+                    }}
+                  >
+                    Try other seats
+                  </button>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {/* First/last mile optional pickup places */}
+          {voiceState.stage === 'stops' || voiceState.stage === 'review' ? (
+            <section className="card" aria-label="Pickup and drop-off places">
+              <h3>First &amp; last mile stops</h3>
               <div className="guided-stops">
                 <label>
-                  Pickup near {stationName(from)}
+                  <span>Pickup address / landmark</span>
                   <input
+                    type="text"
                     value={pickupPlace}
-                    onChange={(event) => setPickupPlace(event.target.value)}
+                    onChange={(e) => setPickupPlace(e.target.value)}
+                    placeholder="e.g. Boisar West Station Road"
                   />
                 </label>
                 <label>
-                  Drop-off near {stationName(to)}
+                  <span>Drop-off address / landmark</span>
                   <input
+                    type="text"
                     value={dropoffPlace}
-                    onChange={(event) => setDropoffPlace(event.target.value)}
+                    onChange={(e) => setDropoffPlace(e.target.value)}
+                    placeholder="e.g. Navrangpura, Ahmedabad"
                   />
-                </label>
-                <label>
-                  To the station
-                  <select value={firstMileMode} onChange={(event) => setFirstMileMode(event.target.value as MileMode)}>
-                    <option value="bus">Local bus</option>
-                    <option value="cab">Cab</option>
-                    <option value="station">Already at the station</option>
-                  </select>
-                </label>
-                <label>
-                  From the station
-                  <select value={lastMileMode} onChange={(event) => setLastMileMode(event.target.value as MileMode)}>
-                    <option value="bus">Local bus</option>
-                    <option value="cab">Cab</option>
-                    <option value="none">Station arrival only</option>
-                  </select>
                 </label>
               </div>
-              <dl className="guided-estimates">
-                <div>
-                  <dt>Estimated time to {stationName(from)}</dt>
-                  <dd>{mileageText(firstMileOption, firstMileMode === 'station' ? 'At station' : firstMileMode === 'cab' ? 'Cab' : 'Local bus')}</dd>
-                </div>
-                <div>
-                  <dt>Estimated time from {stationName(to)}</dt>
-                  <dd>{mileageText(lastMileOption, lastMileMode === 'none' ? 'Station arrival only' : lastMileMode === 'cab' ? 'Cab' : 'Local bus')}</dd>
-                </div>
-              </dl>
-              <label className="booking-checkbox">
+              <label className="guided-sr-toggle">
                 <input
                   type="checkbox"
                   checked={schedulePickup}
-                  onChange={(event) => setSchedulePickup(event.target.checked)}
+                  onChange={(e) => setSchedulePickup(e.target.checked)}
                 />
-                <span>Schedule the first-mile pickup in advance</span>
+                <span>Remind me {leadMinutes} min before departure</span>
               </label>
-              {schedulePickup && (
-                <>
-                  <label className="guided-select-inline">
-                    Pickup
-                    <select
-                      value={leadMinutes}
-                      onChange={(event) => setLeadMinutes(parseInt(event.target.value, 10))}
-                    >
-                      <option value={15}>15 minutes before leave-by</option>
-                      <option value={30}>30 minutes before leave-by</option>
-                      <option value={45}>45 minutes before leave-by</option>
-                      <option value={60}>60 minutes before leave-by</option>
-                    </select>
-                  </label>
-                  <p className="guided-note" role="status">
-                    Demo confirmation: pickup at {pickupScheduleTime || 'the selected time'} — no
-                    real vehicle is dispatched.
-                  </p>
-                </>
-              )}
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  saveStopPlaces(user, { pickup: pickupPlace, dropoff: dropoffPlace });
-                  goTo('review');
-                  say('Review your booking, then pay with demo money.');
-                }}
-              >
-                Continue to review
-              </button>
-            </div>
-          )}
+              {schedulePickup ? (
+                <label className="guided-select-inline">
+                  <span>Lead time</span>
+                  <select
+                    value={leadMinutes}
+                    onChange={(e) => setLeadMinutes(Number(e.target.value))}
+                  >
+                    <option value={15}>15 min</option>
+                    <option value={30}>30 min</option>
+                    <option value={45}>45 min</option>
+                  </select>
+                </label>
+              ) : null}
+            </section>
+          ) : null}
 
-          {step === 'review' && journey && (
-            <div className="guided-controls">
+          {/* Final summary / Booked confirmation */}
+          {voiceState.stage === 'review' && selectedJourney ? (
+            <section className="card" aria-label="Booking summary">
+              <h3>Simulated booking summary</h3>
               <dl className="guided-review">
                 <div>
                   <dt>Route</dt>
-                  <dd>{stationName(from)} → {stationName(to)} · {date}</dd>
-                </div>
-                <div>
-                  <dt>Train &amp; class</dt>
-                  <dd>{journey.legs.map((leg) => leg.serviceId).join(' → ')} · {classId}</dd>
-                </div>
-                <div>
-                  <dt>Seats</dt>
                   <dd>
-                    {seatPlans
-                      .map((plan) => `${plan.serviceId}: ${plan.picks.map((pick) => `${pick.coach}/${pick.seat}`).join(', ')}`)
-                      .join(' · ')}
+                    {voiceState.slots.from} → {voiceState.slots.to} ({voiceState.slots.date} IST)
                   </dd>
                 </div>
                 <div>
-                  <dt>Pickup / drop-off</dt>
-                  <dd>{pickupPlace} → {dropoffPlace}</dd>
+                  <dt>Service</dt>
+                  <dd>
+                    {selectedJourney.legs.map((l) => l.serviceId).join(' + ')} ({selectedJourney.dep}{' '}
+                    → {selectedJourney.arr})
+                  </dd>
                 </div>
-                {schedulePickup && pickupScheduleTime && (
-                  <div>
-                    <dt>Scheduled pickup (demo)</dt>
-                    <dd>{pickupScheduleTime}</dd>
-                  </div>
-                )}
                 <div>
-                  <dt>Rail fare</dt>
-                  <dd>₹{railTotal} for {party} passenger(s) · demo payment only</dd>
+                  <dt>Passengers / Class</dt>
+                  <dd>
+                    {voiceState.slots.party} × {voiceState.slots.classId}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Estimated rail total</dt>
+                  <dd>₹{estimatedRailTotal} (simulated)</dd>
                 </div>
               </dl>
-              {payError && <p className="status error" role="alert">{payError}</p>}
-              <label className="booking-checkbox">
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(event) => setConfirmed(event.target.checked)}
-                />
-                <span>
-                  I confirm these passengers, seats and fare, and understand this is a demo payment
-                  with no real money.
-                </span>
-              </label>
+              {bookingError ? (
+                <p className="guided-alert guided-alert--danger" role="alert">
+                  {bookingError}
+                </p>
+              ) : null}
+            </section>
+          ) : null}
+
+          {voiceState.stage === 'booked' && voiceState.bookingId ? (
+            <section className="card guided-booked-card" aria-live="polite">
+              <div className="guided-booked-head">
+                <Icon name="check" size={22} />
+                <h3>Simulated booking confirmed</h3>
+              </div>
+              <p>
+                Booking reference: <strong>{voiceState.bookingId}</strong>
+              </p>
               <div className="guided-actions">
-                <button type="button" className="btn" disabled={paying} onClick={() => void payNow()}>
-                  {paying ? 'Confirming…' : `Pay ₹${railTotal} (demo)`}
-                </button>
                 <button
                   type="button"
-                  className="btn-outline"
-                  onClick={() => {
-                    syncSharedState();
-                    navigate('/review');
-                  }}
+                  className="btn btn-primary"
+                  onClick={() => navigate(`/ticket/${voiceState.bookingId}`)}
                 >
-                  Open standard review
+                  <Icon name="ticket" size={18} />
+                  <span>Open ticket</span>
+                </button>
+                <button type="button" className="btn btn-outline" onClick={handleReset}>
+                  Book another journey
                 </button>
               </div>
-            </div>
-          )}
-        </section>
+            </section>
+          ) : null}
+        </div>
 
-        <section className="panel guided-chat" aria-labelledby="guided-chat-title">
-          <div className="panel-head">
-            <div>
-              <span className="eyebrow">Conversation</span>
-              <h2 id="guided-chat-title">Ask or answer in words</h2>
-            </div>
-            {provider && (
-              <span className="guided-chip" title="Where the latest reply came from">
-                {provider === 'llm' ? 'LLM' : provider === 'rules' ? 'Rules' : 'Local'}
-              </span>
-            )}
+        {/* Right column: Transcript + accessible keyboard/text fallback */}
+        <aside className="card guided-chat" aria-label="Voice transcript and text input">
+          <div className="guided-section-head">
+            <h3>Transcript</h3>
+            <span className="guided-note">Keyboard &amp; voice use the same parser</span>
           </div>
 
-          <div className="guided-log" ref={logRef} role="log" aria-live="polite">
-            {messages.map((message) => (
-              <div key={message.id} className={`guided-message is-${message.role}`}>
-                <span className="guided-message-label">{message.role === 'you' ? 'You' : 'Guide'}</span>
-                <p>{message.text}</p>
+          <div ref={logRef} className="guided-log" aria-live="polite">
+            {transcript.map((entry) => (
+              <div
+                key={entry.id}
+                className={`guided-message ${
+                  entry.role === 'you'
+                    ? 'is-you'
+                    : entry.role === 'system'
+                      ? 'is-system'
+                      : 'is-guide'
+                }`}
+              >
+                <span className="guided-message-label">
+                  {entry.role === 'you' ? 'You' : entry.role === 'system' ? 'System' : 'Assistant'}
+                </span>
+                <p>{entry.text}</p>
               </div>
             ))}
           </div>
 
           <form
             className="guided-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void handleAnswer(input);
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitUtterance(textInput);
             }}
           >
-            <label htmlFor="guided-answer">Your answer</label>
+            <label htmlFor="voice-text-input">Type an answer or command</label>
             <div className="guided-input-row">
               <input
-                id="guided-answer"
-                value={input}
-                onChange={(event) => setInput(event.target.value)}
-                placeholder={step === 'route' ? 'Boisar to Ahmedabad on 29 Jan for 2 people' : 'Type or dictate your answer'}
-                disabled={busy || paying}
+                id="voice-text-input"
+                type="text"
+                value={textInput}
+                onChange={(e) => setTextInput(e.target.value)}
+                placeholder="e.g. Boisar to Ahmedabad on 29 Jan for 2 in CC"
               />
-              <button type="submit" className="btn" disabled={busy || paying || !input.trim()}>
-                {busy ? 'Thinking…' : 'Send'}
+              <button type="submit" className="btn btn-primary" disabled={!textInput.trim()}>
+                Send
               </button>
             </div>
-            <div className="guided-form-tools">
-              <button
-                type="button"
-                className={`btn-outline${dictation.listening ? ' is-listening' : ''}`}
-                onClick={() => (dictation.listening ? dictation.stop() : dictation.start())}
-                aria-pressed={dictation.listening}
-              >
-                {dictation.listening ? 'Stop dictation' : 'Dictate answer'}
-              </button>
-              {!dictation.supported && (
-                <span className="guided-note">Voice dictation is unavailable in this browser. Typing still works.</span>
-              )}
-            </div>
-            {dictation.message && (
-              <p className="guided-note" role="status">{dictation.message}</p>
-            )}
-            {provider === 'local' && (
-              <p className="guided-note" role="status">
-                The assistant service is unavailable. Built-in rules are still guiding the booking.
-              </p>
-            )}
+
+            {!voiceSessionActive && dictation.supported ? (
+              <div className="guided-form-tools">
+                <button
+                  type="button"
+                  className={`btn btn-outline ${
+                    dictation.listening ? 'is-listening' : ''
+                  }`}
+                  onClick={() => (dictation.listening ? dictation.stop() : dictation.start())}
+                >
+                  <Icon name="mic" size={18} />
+                  <span>
+                    {dictation.status === 'listening' ? 'Stop dictation' : 'Dictate into box'}
+                  </span>
+                </button>
+                {dictation.message ? <small className="guided-note">{dictation.message}</small> : null}
+              </div>
+            ) : null}
           </form>
-        </section>
+
+          <div className="guided-help-commands">
+            <h4>Supported voice commands</h4>
+            <p>
+              Say a route, date, passenger count, class, option number (1–5),{' '}
+              <strong>cheapest</strong>, <strong>direct</strong>, <strong>repeat</strong>,{' '}
+              <strong>go back</strong>, <strong>pause</strong>, <strong>resume</strong>,{' '}
+              <strong>cancel</strong>, <strong>read ticket</strong>, or <strong>stop</strong>.
+            </p>
+          </div>
+        </aside>
       </div>
     </div>
   );
