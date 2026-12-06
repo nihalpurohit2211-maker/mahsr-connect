@@ -34,6 +34,7 @@ const servicesDomain = require('./server/services-domain');
 const stationRegistry = require('./data/stations');
 const stationGraph = require('./server/stations/graphEngine');
 const dbNeon = require('./server/db-neon');
+const sarvam = require('./server/sarvam');
 
 const { hhmmToMinutes, minutesToHhmm } = provider;
 
@@ -1046,6 +1047,7 @@ function buildExplain(j) {
 // ---- Express app ----
 const app = express();
 app.use(cors());
+app.use('/api/voice/stt', express.json({ limit: '8mb' }));
 app.use(express.json());
 app.use((err, req, res, next) => {
   if (err && err.type === 'entity.parse.failed') {
@@ -3156,6 +3158,39 @@ app.post('/api/support/cases', (req, res) => {
     });
   } catch (_) {
     res.status(500).json({ error: 'failed to create support case' });
+  }
+});
+
+// Sarvam AI voice status, TTS (Bulbul), and STT (Saarika) endpoints
+app.get('/api/voice/status', (req, res) => {
+  res.json(sarvam.getVoiceStatus());
+});
+
+app.post('/api/voice/tts', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await sarvam.synthesizeSpeech({
+      text: body.text,
+      lang: body.lang,
+      speaker: body.speaker,
+    });
+    return res.status(result.status || (result.ok ? 200 : 502)).json(result);
+  } catch (_) {
+    return res.status(200).json({ ok: true, provider: 'browser-fallback', fallback: true });
+  }
+});
+
+app.post('/api/voice/stt', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await sarvam.transcribeSpeech({
+      audioBase64: body.audioBase64,
+      mimeType: body.mimeType,
+      lang: body.lang,
+    });
+    return res.status(result.status || (result.ok ? 200 : 502)).json(result);
+  } catch (_) {
+    return res.status(200).json({ ok: true, provider: 'browser-fallback', fallback: true });
   }
 });
 

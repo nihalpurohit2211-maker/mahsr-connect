@@ -166,6 +166,15 @@ async function transcribeSpeech({ audioBase64, mimeType, lang } = {}, deps = {})
       fallback: true,
     };
   }
+  if (audioBase64.length > 8_000_000) {
+    return {
+      ok: false,
+      status: 413,
+      error: 'Audio payload too large (max ~6 MB).',
+      provider: getApiKey() ? 'sarvam' : 'browser-fallback',
+      fallback: true,
+    };
+  }
 
   const targetLang = mapLangToSarvam(lang);
   const apiKey = getApiKey();
