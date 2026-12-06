@@ -58,12 +58,20 @@ const TOKENS = {
 };
 
 function parseViewBox(vb?: string): ViewBoxRect {
-  if (!vb) return { minX: 0, minY: 0, width: 760, height: 320 };
-  const parts = vb.trim().split(/\s+/).map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
-    return { minX: 0, minY: 0, width: 760, height: 320 };
-  }
-  return { minX: parts[0], minY: parts[1], width: parts[2], height: parts[3] };
+  const base = (() => {
+    if (!vb) return { minX: 0, minY: 0, width: 760, height: 320 };
+    const parts = vb.trim().split(/\s+/).map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
+      return { minX: 0, minY: 0, width: 760, height: 320 };
+    }
+    return { minX: parts[0], minY: parts[1], width: parts[2], height: parts[3] };
+  })();
+  return {
+    minX: base.minX - 65,
+    minY: base.minY - 35,
+    width: base.width + 130,
+    height: base.height + 70,
+  };
 }
 
 function matchesFilter(node: RawNode, filter: FacilityFilter): boolean {
@@ -933,9 +941,9 @@ export default function StationSchematic({
                     style={{ cursor: 'pointer' }}
                   >
                     <rect
-                      x={node.x - 42}
-                      y={node.y - 34}
-                      width={84}
+                      x={node.x - 46}
+                      y={node.y + 27}
+                      width={92}
                       height={18}
                       rx={4}
                       fill={crossLink.viaRoute ? TOKENS.action : TOKENS.white}
@@ -944,7 +952,7 @@ export default function StationSchematic({
                     />
                     <text
                       x={node.x}
-                      y={node.y - 22}
+                      y={node.y + 39}
                       textAnchor="middle"
                       fontSize="10"
                       fontWeight="700"

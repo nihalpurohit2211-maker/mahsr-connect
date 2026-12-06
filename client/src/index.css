@@ -143,7 +143,7 @@ html.font-xl li {
 
 html {
   -webkit-tap-highlight-color: transparent;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
@@ -154,7 +154,7 @@ body {
   font-variant-numeric: tabular-nums;
   min-height: 100vh;
   width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -662,7 +662,7 @@ p, .route {
   gap: 6px;
   padding: 6px 12px;
   border: 1px solid var(--border);
-  border-radius: 20px;
+  border-radius: 6px;
   background: #fff;
   color: var(--text);
   font-size: 13px;

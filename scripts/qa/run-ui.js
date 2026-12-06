@@ -132,7 +132,30 @@ async function runGoldenFlow(page, baseUrl, errors) {
   ]);
 
   await page.waitForSelector('#selected-journey, .results-option, .journey-panel', { timeout: 15000 });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(400);
+
+  const resultsLayout = await page.evaluate(() => {
+    window.scrollTo(0, 360);
+    const nav = document.querySelector('.navbar');
+    const navRect = nav ? nav.getBoundingClientRect() : null;
+    const zoomIn = document.querySelector('.leaflet-control-zoom-in');
+    const liveBadge = document.querySelector('.route-map-live-badge');
+    let badgeOverlapsZoom = false;
+    if (zoomIn && liveBadge) {
+      const z = zoomIn.getBoundingClientRect();
+      const b = liveBadge.getBoundingClientRect();
+      badgeOverlapsZoom = !(b.right <= z.left || b.left >= z.right || b.bottom <= z.top || b.top >= z.bottom);
+    }
+    window.scrollTo(0, 0);
+    return { navTop: navRect ? Math.round(navRect.top) : null, badgeOverlapsZoom };
+  });
+  if (resultsLayout.navTop !== null && Math.abs(resultsLayout.navTop) > 2) {
+    errors.push(`Navbar not fixed on scroll at /results (top=${resultsLayout.navTop})`);
+  }
+  if (resultsLayout.badgeOverlapsZoom) {
+    errors.push('Leaflet LIVE MAP badge overlaps zoom-in (+) button on /results');
+  }
+
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'golden-results-desktop.png'), fullPage: true });
 
   const continueToSeatBtn = page.locator('.selected-journey-next, button:has-text("Continue")').first();
@@ -200,6 +223,34 @@ async function runGoldenFlow(page, baseUrl, errors) {
   }
 
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'golden-ticket-desktop.png'), fullPage: true });
+
+  // Verify /station/:id indoor schematic SVG bounds & screenshot
+  const bookingIdMatch = page.url().match(/\/ticket\/([^/?#]+)/);
+  if (bookingIdMatch) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${baseUrl}/station/${bookingIdMatch[1]}`, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.waitForSelector('svg[role="img"]', { timeout: 10000 });
+    await page.waitForTimeout(300);
+    const svgCheck = await page.evaluate(() => {
+      const svg = document.querySelector('svg[role="img"]');
+      if (!svg) return { missing: true, clippedTexts: [] };
+      const sRect = svg.getBoundingClientRect();
+      const clippedTexts = [];
+      svg.querySelectorAll('text').forEach((t) => {
+        const r = t.getBoundingClientRect();
+        if (r.width > 0 && (r.left < sRect.left - 1 || r.right > sRect.right + 1 || r.top < sRect.top - 1 || r.bottom > sRect.bottom + 1)) {
+          clippedTexts.push(t.textContent || '');
+        }
+      });
+      return { missing: false, clippedTexts };
+    });
+    if (svgCheck.clippedTexts.length > 0) {
+      errors.push(`Station schematic clipped SVG text: ${svgCheck.clippedTexts.join(', ')}`);
+    }
+    await page.screenshot({ path: path.join(EVIDENCE_DIR, 'golden-station-desktop.png'), fullPage: true });
+    await page.goto(`${baseUrl}/ticket/${bookingIdMatch[1]}`, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.waitForSelector('#root > *', { timeout: 10000 });
+  }
 
   // Verify deep-link reload on /ticket/:id
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
