@@ -18,3 +18,4 @@ evidence/baseline/
 evidence/ui/
 evidence/audit/*.png
 evidence/audit/*.jpg
+.neon
