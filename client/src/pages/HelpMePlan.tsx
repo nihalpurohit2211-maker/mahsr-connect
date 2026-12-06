@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { api } from '../services/api';
 import { useApp } from '../context/AppContext';
 import { ALL_STATION_CODES, translateStation } from '../i18n/translations';
+import Icon from '../components/Icon';
 import './journey-planning.css';
 
 const QUICK_PROMPTS = [
@@ -12,14 +13,30 @@ const QUICK_PROMPTS = [
   'Cheapest Boisar to Ahmedabad',
 ];
 
-const PLANNING_DATES = [
+const FALLBACK_DATES: [string, string][] = [
   ['2027-01-28', 'Thu, 28 Jan 2027'],
   ['2027-01-29', 'Fri, 29 Jan 2027'],
   ['2027-01-30', 'Sat, 30 Jan 2027'],
 ];
 
 const TRAIN_TYPES = { bullet: 'Bullet only', regular: 'Local only', both: 'Bullet and local' };
-const PRIORITIES = { fastest: 'Earliest arrival', cheapest: 'Lowest door to door total', effort: 'Least effort' };
+const PRIORITIES = {
+  convenience: 'Recommended (convenience)',
+  fastest: 'Fastest arrival',
+  cheapest: 'Lowest door to door total',
+  effort: 'Least effort',
+};
+
+function loadStepFreePref(): boolean {
+  try {
+    const raw = localStorage.getItem('mahsr_a11y_profile');
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed?.stepFreeRequired);
+  } catch {
+    return false;
+  }
+}
 
 export default function HelpMePlan({ navigate }: { navigate: (to: string) => void }) {
   const { lang } = useApp();
@@ -29,15 +46,49 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
   const [followup, setFollowup] = useState<string | null>(null);
   const [provider, setProvider] = useState<string | null>(null);
   const [hasParsed, setHasParsed] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState('');
+  const recognitionRef = useRef<any>(null);
+  const [calendarDates, setCalendarDates] = useState<[string, string][]>(FALLBACK_DATES);
 
-  // Editable chip state
+  // Editable field state
   const [from, setFrom] = useState('BSR');
   const [to, setTo] = useState('ADI');
   const [date, setDate] = useState('2027-01-29');
   const [mode, setMode] = useState<'bullet' | 'regular' | 'both'>('bullet');
   const [budget, setBudget] = useState('');
-  const [sort, setSort] = useState<'fastest' | 'cheapest' | 'effort'>('fastest');
-  const [stepFree, setStepFree] = useState(false);
+  const [sort, setSort] = useState<'convenience' | 'fastest' | 'cheapest' | 'effort'>('convenience');
+  const [stepFree, setStepFree] = useState(() => loadStepFreePref());
+
+  useEffect(() => {
+    api
+      .calendar()
+      .then((cal) => {
+        if (cal && Array.isArray(cal.dates) && cal.dates.length > 0) {
+          const fmt = new Intl.DateTimeFormat('en-IN', {
+            weekday: 'short',
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+            timeZone: 'UTC',
+          });
+          setCalendarDates(
+            cal.dates.map((d) => {
+              const dt = new Date(d.date + 'T00:00:00Z');
+              return [d.date, Number.isNaN(dt.getTime()) ? d.date : fmt.format(dt)];
+            })
+          );
+          if (cal.defaultDate) setDate(cal.defaultDate);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      try {
+        recognitionRef.current?.stop?.();
+      } catch {}
+    };
+  }, []);
 
   interface PlannedFields {
     from: string;
@@ -45,7 +96,7 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
     date: string;
     mode: 'bullet' | 'regular' | 'both';
     budget: string;
-    sort: 'fastest' | 'cheapest' | 'effort';
+    sort: 'convenience' | 'fastest' | 'cheapest' | 'effort';
     stepFree: boolean;
   }
 
@@ -124,8 +175,10 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
           ? normalizedMode
           : mode;
       const nextBudget = pf.budget != null ? String(pf.budget) : budget;
-      const nextSort: 'fastest' | 'cheapest' | 'effort' =
-        pf.sort === 'fastest' || pf.sort === 'cheapest' || pf.sort === 'effort' ? pf.sort : sort;
+      const nextSort: 'convenience' | 'fastest' | 'cheapest' | 'effort' =
+        pf.sort === 'convenience' || pf.sort === 'fastest' || pf.sort === 'cheapest' || pf.sort === 'effort'
+          ? pf.sort
+          : sort;
       const nextStepFree = typeof pf.stepFree === 'boolean' ? pf.stepFree : stepFree;
 
       setFrom(nextFrom);
@@ -162,12 +215,48 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
     }
   };
 
+  const toggleVoiceInput = () => {
+    setVoiceNote('');
+    if (listening) {
+      try {
+        recognitionRef.current?.stop?.();
+      } catch {}
+      setListening(false);
+      return;
+    }
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setVoiceNote('Voice dictation is not supported in this browser. Type your trip request above.');
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = lang === 'hi' ? 'hi-IN' : lang === 'mr' ? 'mr-IN' : lang === 'gu' ? 'gu-IN' : 'en-IN';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (event: any) => {
+      const transcript = event?.results?.[0]?.[0]?.transcript || '';
+      if (transcript) {
+        setQuery(transcript);
+        void runGuide(transcript);
+      }
+      setListening(false);
+    };
+    rec.onerror = () => {
+      setListening(false);
+      setVoiceNote('Could not capture voice input. Try typing your request.');
+    };
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    setListening(true);
+    rec.start();
+  };
+
   return (
     <div className="wrap journey-workspace">
       <header className="journey-heading">
         <div>
           <h1>Help me plan</h1>
-          <p>Describe your trip and check the details before you compare trains.</p>
+          <p>Describe your trip by text or voice and check the details before you compare trains.</p>
         </div>
       </header>
 
@@ -183,18 +272,33 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
               }}
             >
               <label htmlFor="plan-query">Your request</label>
-              <input
-                id="plan-query"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Boisar to Ahmedabad on 28 Jan"
-              />
+              <div className="plan-input-row">
+                <input
+                  id="plan-query"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Boisar to Ahmedabad on 28 Jan"
+                />
+                <button
+                  type="button"
+                  className={listening ? 'btn' : 'btn-outline'}
+                  onClick={toggleVoiceInput}
+                  aria-pressed={listening}
+                  aria-label={listening ? 'Stop voice input' : 'Speak trip request'}
+                  title={listening ? 'Stop voice input' : 'Speak trip request'}
+                >
+                  <Icon name="mic" size={18} />
+                  <span>{listening ? 'Listening…' : 'Speak'}</span>
+                </button>
+              </div>
+              {voiceNote && <p className="plan-voice-note" role="status">{voiceNote}</p>}
               <div className="journey-actions">
                 <button type="submit" className="btn" disabled={busy || !query.trim()}>
                   {busy ? 'Checking…' : 'Check details'}
                 </button>
                 <button type="button" className="btn-outline" disabled={busy || !query.trim()} onClick={() => runGuide(query, true)}>
-                  Go to results <span aria-hidden="true">→</span>
+                  <span>Go to results</span>
+                  <Icon name="chevron-right" size={16} />
                 </button>
               </div>
             </form>
@@ -238,7 +342,8 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
                       goToResults('2027-01-29');
                     }}
                   >
-                    Yes, switch to 29 Jan <span aria-hidden="true">→</span>
+                    <span>Yes, switch to 29 Jan</span>
+                    <Icon name="chevron-right" size={16} />
                   </button>
                 )}
               </div>
@@ -274,8 +379,8 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
               <div className="field">
                 <label htmlFor="chip-date">Date</label>
                 <select id="chip-date" value={date} onChange={(event) => setDate(event.target.value)}>
-                  {!PLANNING_DATES.some(([value]) => value === date) && <option value={date}>{date}</option>}
-                  {PLANNING_DATES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  {!calendarDates.some(([value]) => value === date) && <option value={date}>{date}</option>}
+                  {calendarDates.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
               </div>
               <div className="field">
@@ -323,7 +428,7 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
             </div>
           </dl>
           <dl className="plan-summary-details">
-            <div><dt>Travel date</dt><dd>{PLANNING_DATES.find(([value]) => value === date)?.[1] ?? date}</dd></div>
+            <div><dt>Travel date</dt><dd>{calendarDates.find(([value]) => value === date)?.[1] ?? date}</dd></div>
             <div><dt>Travellers</dt><dd>1 adult</dd></div>
             <div><dt>Train type</dt><dd>{TRAIN_TYPES[mode]}</dd></div>
             <div><dt>Priority</dt><dd>{PRIORITIES[sort]}</dd></div>
@@ -333,7 +438,8 @@ export default function HelpMePlan({ navigate }: { navigate: (to: string) => voi
           {from === to && <p className="status warn">Choose two different stations.</p>}
           <div className="journey-actions">
             <button type="button" className="btn" onClick={() => goToResults()} disabled={busy || from === to}>
-              View matching journeys <span aria-hidden="true">→</span>
+              <span>View matching journeys</span>
+              <Icon name="chevron-right" size={16} />
             </button>
             <button type="button" className="btn-outline" disabled={busy} onClick={goToSearch}>
               Edit in full search

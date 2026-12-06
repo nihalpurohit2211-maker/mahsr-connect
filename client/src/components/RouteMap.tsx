@@ -26,6 +26,8 @@ interface StationGeo {
   code: string;
   lat: number;
   lng: number;
+  accuracy: 'approximate' | 'surveyed';
+  source: string;
 }
 
 interface LandmarkOption {
@@ -35,21 +37,25 @@ interface LandmarkOption {
   lng: number;
 }
 
-// Real coordinates for the Mumbai–Ahmedabad corridor, south to north.
+// Approximate station-area coordinates for the Mumbai–Ahmedabad corridor, south to north.
 const CORRIDOR: StationGeo[] = [
-  { code: 'M', lat: 19.0655, lng: 72.868 },
-  { code: 'THN', lat: 19.186, lng: 72.975 },
-  { code: 'VIR', lat: 19.455, lng: 72.811 },
-  { code: 'BSR', lat: 19.802, lng: 72.746 },
-  { code: 'VAP', lat: 20.372, lng: 72.905 },
-  { code: 'BLM', lat: 20.77, lng: 72.96 },
-  { code: 'SRT', lat: 21.1702, lng: 72.8311 },
-  { code: 'BRC', lat: 21.705, lng: 72.995 },
-  { code: 'VDD', lat: 22.3072, lng: 73.1812 },
-  { code: 'AND', lat: 22.5645, lng: 72.9289 },
-  { code: 'ADI', lat: 23.0225, lng: 72.5714 },
-  { code: 'SBR', lat: 23.07, lng: 72.58 },
+  { code: 'M', lat: 19.0655, lng: 72.868, accuracy: 'approximate', source: 'Corridor station-area pin' },
+  { code: 'THN', lat: 19.186, lng: 72.975, accuracy: 'approximate', source: 'Corridor station-area pin' },
+  { code: 'VIR', lat: 19.455, lng: 72.811, accuracy: 'approximate', source: 'Corridor station-area pin' },
+  { code: 'BSR', lat: 19.802, lng: 72.746, accuracy: 'approximate', source: 'Corridor station-area pin' },
+  { code: 'VAP', lat: 20.372, lng: 72.905, accuracy: 'approximate', source: 'Corridor station-area pin' },
+  { code: 'BLM', lat: 20.77, lng: 72.96, accuracy: 'approximate', source: 'Corridor station-area pin' },
+  { code: 'SRT', lat: 21.1702, lng: 72.8311, accuracy: 'approximate', source: 'Corridor station-area pin' },
+  { code: 'BRC', lat: 21.705, lng: 72.995, accuracy: 'approximate', source: 'Corridor station-area pin' },
+  { code: 'VDD', lat: 22.3072, lng: 73.1812, accuracy: 'approximate', source: 'Corridor station-area pin' },
+  { code: 'AND', lat: 22.5645, lng: 72.9289, accuracy: 'approximate', source: 'Corridor station-area pin' },
+  { code: 'ADI', lat: 23.0225, lng: 72.5714, accuracy: 'approximate', source: 'Corridor station-area pin' },
+  { code: 'SBR', lat: 23.07, lng: 72.58, accuracy: 'approximate', source: 'Corridor station-area pin' },
 ];
+
+function isInsideCorridor(lat: number, lng: number): boolean {
+  return lat >= 18.5 && lat <= 23.6 && lng >= 72.0 && lng <= 73.8;
+}
 
 const STATION_BY_CODE: Record<string, StationGeo> = Object.fromEntries(
   CORRIDOR.map((station) => [station.code, station])
@@ -306,6 +312,8 @@ export default function RouteMap({
   const trainMarkerRef = useRef<L.Marker | null>(null);
   const deviceMarkerRef = useRef<L.Marker | null>(null);
   const [tileError, setTileError] = useState(false);
+  const [tileRetryKey, setTileRetryKey] = useState(0);
+  const activeBoundsRef = useRef<L.LatLngBounds | null>(null);
 
   // Create the map once.
   useEffect(() => {
@@ -356,7 +364,7 @@ export default function RouteMap({
     return () => {
       layer.remove();
     };
-  }, [resolvedTheme]);
+  }, [resolvedTheme, tileRetryKey]);
 
   // Route line + station markers.
   useEffect(() => {
@@ -368,30 +376,31 @@ export default function RouteMap({
     }
     const group = L.layerGroup().addTo(map);
 
+    // Unselected / alternate corridor segments: dashed.
     L.polyline(
       CORRIDOR.map((station) => [station.lat, station.lng] as LatLngTuple),
       {
-        color: resolvedTheme === 'dark' ? '#7f93b4' : '#94a6bf',
+        color: resolvedTheme === 'dark' ? '#7f93b4' : '#8596ab',
         weight: 3,
-        opacity: 0.55,
-        dashArray: '2 7',
+        opacity: 0.6,
+        dashArray: '5 6',
         lineCap: 'round',
       }
     ).addTo(group);
 
+    // Selected journey rail segments: solid.
     const activeLine = L.polyline(routeLatLngs, {
       color: routeColor,
       weight: 5,
-      opacity: 0.95,
-      dashArray: hasBulletLeg ? undefined : '10 6',
+      opacity: 0.96,
       lineCap: 'round',
       lineJoin: 'round',
     }).addTo(group);
 
-    // Soft halo under the active line for depth.
+    // Soft halo under the active line for clarity.
     L.polyline(routeLatLngs, {
       color: routeColor,
-      weight: 13,
+      weight: 12,
       opacity: 0.14,
       lineCap: 'round',
     }).addTo(group);
@@ -401,26 +410,36 @@ export default function RouteMap({
     CORRIDOR.slice(start, end + 1).forEach((station) => {
       const isOrigin = station.code === originCode;
       const isDestination = station.code === destinationCode;
+      const isTransfer = transferLeg?.from === station.code;
       const name = translateStation(lang, station.code);
       const time = isOrigin ? effectiveDep : isDestination ? addMinutesToTime(effectiveArr, delayMinutes) : '';
       const marker = L.marker([station.lat, station.lng], {
         icon: stationIcon(
-          isOrigin || isDestination ? 'is-endpoint' : 'is-stop',
+          isOrigin || isDestination ? 'is-endpoint' : isTransfer ? 'is-transfer' : 'is-stop',
           `${name}${time ? `, ${time}` : ''}`
         ),
-        zIndexOffset: isOrigin || isDestination ? 500 : 100,
+        zIndexOffset: isOrigin || isDestination ? 500 : isTransfer ? 350 : 100,
         keyboard: false,
       }).addTo(group);
+      const roleTag = isOrigin
+        ? '<small>Boarding</small>'
+        : isDestination
+          ? '<small>Destination</small>'
+          : isTransfer
+            ? '<small>Transfer station</small>'
+            : '';
       marker.bindPopup(
-        `<div class="rm-popup"><strong>${name}</strong>${
+        `<div class="rm-popup"><strong>${name} (${station.code})</strong>${
           time ? `<span class="rm-popup-time">${time}</span>` : '<span class="rm-popup-time">Corridor station</span>'
-        }${isOrigin ? '<small>Boarding</small>' : isDestination ? '<small>Destination</small>' : ''}</div>`,
+        }<span class="rm-popup-accuracy">${station.accuracy === 'surveyed' ? 'Surveyed pin' : 'Approx. station-area pin'}</span>${roleTag}</div>`,
         { closeButton: false, offset: [0, -4] }
       );
     });
 
     if (routeLatLngs.length > 1) {
-      map.fitBounds(activeLine.getBounds(), { padding: [34, 34], maxZoom: 9, animate: false });
+      const bounds = activeLine.getBounds();
+      activeBoundsRef.current = bounds;
+      map.fitBounds(bounds, { padding: [34, 34], maxZoom: 9, animate: false });
     }
 
     routeLayerRef.current = group;
@@ -512,14 +531,26 @@ export default function RouteMap({
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      () => {
-        const lm = LANDMARKS.find((l) => l.id === selectedLandmarkId) || LANDMARKS[1];
+      (pos) => {
+        const lat = pos.coords?.latitude;
+        const lng = pos.coords?.longitude;
+        if (typeof lat !== 'number' || typeof lng !== 'number') {
+          setDeviceError('Unable to read coordinates. Select a station landmark below.');
+          return;
+        }
+        if (!isInsideCorridor(lat, lng)) {
+          setDevicePos(null);
+          setDeviceError(
+            `Device GPS (${lat.toFixed(3)}, ${lng.toFixed(3)}) is outside the Mumbai–Ahmedabad corridor. No false snapping applied; choose a station landmark below if needed.`
+          );
+          return;
+        }
         setDevicePos({
-          lat: lm.lat,
-          lng: lm.lng,
-          source: 'Device GPS · snapped to corridor',
+          lat,
+          lng,
+          source: 'Device GPS (approx.)',
           timestamp: nowTime,
-          label: lm.label,
+          label: `GPS ${lat.toFixed(4)}, ${lng.toFixed(4)}`,
         });
       },
       () => {
@@ -527,6 +558,12 @@ export default function RouteMap({
       },
       { timeout: 5000 }
     );
+  };
+
+  const fitRouteView = () => {
+    const map = mapRef.current;
+    if (!map || !activeBoundsRef.current) return;
+    map.fitBounds(activeBoundsRef.current, { padding: [34, 34], maxZoom: 9, animate: false });
   };
 
   const applyLandmarkFallback = (id: string) => {
@@ -567,24 +604,137 @@ export default function RouteMap({
           className="route-map-live"
           role="application"
           aria-label={`Live corridor map from ${fromName} at ${effectiveDep} to ${toName} at ${dispArr}`}
+          style={tileError ? { visibility: 'hidden' } : undefined}
         />
-        <span className="route-map-live-badge" aria-hidden="true">
-          <span className="route-map-live-dot" />
-          Live map
-        </span>
+        {!tileError && (
+          <>
+            <span className="route-map-live-badge" aria-hidden="true">
+              <span className="route-map-live-dot" />
+              Live map
+            </span>
+            <button
+              type="button"
+              className="route-map-fit-btn"
+              onClick={fitRouteView}
+              aria-label="Reset map view to selected route"
+              title="Reset map view"
+            >
+              Fit route
+            </button>
+          </>
+        )}
         {tileError && (
-          <p className="route-map-tile-note" role="status">
-            Map tiles are offline right now — the accessible itinerary below still has every stop.
-          </p>
+          <div className="route-map-offline" role="region" aria-label="Offline corridor schematic">
+            <div className="route-map-offline-bar">
+              <span>Offline corridor schematic (Esri tiles unavailable)</span>
+              <button
+                type="button"
+                className="route-map-fit-btn is-inline"
+                onClick={() => {
+                  setTileError(false);
+                  setTileRetryKey((k) => k + 1);
+                }}
+              >
+                Retry tiles
+              </button>
+            </div>
+            <svg
+              viewBox="0 0 640 280"
+              className="route-map-offline-svg"
+              role="img"
+              aria-label={`Offline schematic from ${fromName} to ${toName}`}
+            >
+              {(() => {
+                const startIdx = Math.min(originIndex, destinationIndex);
+                const endIdx = Math.max(originIndex, destinationIndex);
+                const project = (s: StationGeo) => {
+                  const x = 44 + ((s.lat - 19.0) / 4.2) * 552;
+                  const y = 140 - (s.lng - 72.85) * 150;
+                  return { x, y };
+                };
+                const allPts = CORRIDOR.map((s) => ({ ...s, ...project(s) }));
+                const selectedPts = allPts.slice(startIdx, endIdx + 1);
+                const orderedSelected = originIndex <= destinationIndex ? selectedPts : [...selectedPts].reverse();
+                const trainPt =
+                  orderedSelected.length >= 2
+                    ? (() => {
+                        const segs = orderedSelected.length - 1;
+                        const scaled = activeProgress * segs;
+                        const i = Math.min(segs - 1, Math.floor(scaled));
+                        const frac = scaled - i;
+                        return {
+                          x: orderedSelected[i].x + (orderedSelected[i + 1].x - orderedSelected[i].x) * frac,
+                          y: orderedSelected[i].y + (orderedSelected[i + 1].y - orderedSelected[i].y) * frac,
+                        };
+                      })()
+                    : orderedSelected[0];
+
+                return (
+                  <>
+                    <polyline
+                      fill="none"
+                      stroke="var(--border-strong, #B8C4D0)"
+                      strokeWidth="3"
+                      strokeDasharray="6 6"
+                      points={allPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+                    />
+                    <polyline
+                      fill="none"
+                      stroke={routeColor}
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      points={selectedPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+                    />
+                    {allPts.map((p, idx) => {
+                      const isEndpoint = p.code === originCode || p.code === destinationCode;
+                      const isTransfer = transferLeg?.from === p.code;
+                      const inRoute = idx >= startIdx && idx <= endIdx;
+                      const labelDy = idx % 2 === 0 ? -14 : 20;
+                      return (
+                        <g key={p.code}>
+                          <circle
+                            cx={p.x}
+                            cy={p.y}
+                            r={isEndpoint ? 7 : isTransfer ? 6 : 4.5}
+                            fill={isEndpoint ? 'var(--brand-amber, #A85D12)' : inRoute ? 'var(--panel, #fff)' : 'var(--bg-soft, #EDF1F6)'}
+                            stroke={isEndpoint ? 'var(--navy, #10243B)' : inRoute ? routeColor : 'var(--muted, #53657B)'}
+                            strokeWidth={isEndpoint ? 2.5 : 2}
+                          />
+                          <text
+                            x={p.x}
+                            y={p.y + labelDy}
+                            textAnchor="middle"
+                            fontSize={isEndpoint || isTransfer ? '11' : '9.5'}
+                            fontWeight={isEndpoint || isTransfer ? '700' : '500'}
+                            fill="currentColor"
+                          >
+                            {p.code}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    {trainPt && (
+                      <g>
+                        <circle cx={trainPt.x} cy={trainPt.y} r="8" fill="var(--brand-amber, #A85D12)" stroke="var(--navy, #10243B)" strokeWidth="2" />
+                      </g>
+                    )}
+                  </>
+                );
+              })()}
+            </svg>
+            <div className="route-map-offline-caption">
+              <span>Approx. station-area corridor schematic · {fromName} ({effectiveDep}) → {toName} ({dispArr})</span>
+            </div>
+          </div>
         )}
       </div>
 
       <div className="route-legend">
-        <span>Live corridor · Esri map</span>
+        <span>{tileError ? 'Offline SVG schematic' : 'Live corridor · Esri map · Approx. pins'}</span>
         <span className="route-legend-items">
-          <span className="corridor-legend-rail">Rail</span>
-          {hasBulletLeg && <span className="corridor-legend-bullet">Bullet train</span>}
-          {hasLocalLeg && <span className="corridor-legend-local">Local train</span>}
+          <span className="corridor-legend-rail">Corridor (dashed)</span>
+          <span className="corridor-legend-bullet">Selected (solid)</span>
           <span className="corridor-legend-train">Sample train</span>
           {devicePos && <span className="corridor-legend-device">{devicePos.source}</span>}
         </span>

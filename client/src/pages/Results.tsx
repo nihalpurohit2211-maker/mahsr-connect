@@ -2,9 +2,21 @@ import { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
 import RouteMap from '../components/RouteMap';
+import Icon from '../components/Icon';
 import { isPlayablePair, translateStation } from '../i18n/translations';
-import type { JourneyLeg } from '../types/api';
+import type { AccessibilityProfile, ConvenienceScore, JourneyLeg } from '../types/api';
 import './journey-planning.css';
+
+function loadA11yProfile(): AccessibilityProfile | null {
+  try {
+    const raw = localStorage.getItem('mahsr_a11y_profile');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as AccessibilityProfile) : null;
+  } catch {
+    return null;
+  }
+}
 
 function fmtFare(n: number): string {
   return new Intl.NumberFormat('en-IN', {
@@ -43,6 +55,63 @@ function railChip(t: string) {
   );
 }
 
+const CONVENIENCE_STATUS_META: Record<
+  ConvenienceScore['status'],
+  { label: string; tone: 'positive' | 'info' | 'warning' | 'danger'; icon: 'check' | 'info' | 'alert' }
+> = {
+  complete: { label: 'Verified match', tone: 'positive', icon: 'check' },
+  partial: { label: 'Partial evidence', tone: 'info', icon: 'info' },
+  unknown: { label: 'Needs verification', tone: 'warning', icon: 'info' },
+  ineligible: { label: 'Unmet requirement', tone: 'danger', icon: 'alert' },
+};
+
+function ConveniencePanel({ convenience }: { convenience?: ConvenienceScore }) {
+  if (!convenience) return null;
+  const meta = CONVENIENCE_STATUS_META[convenience.status] || CONVENIENCE_STATUS_META.unknown;
+  const hasScore = typeof convenience.score === 'number' && Number.isFinite(convenience.score);
+  const clampedScore = hasScore ? Math.max(0, Math.min(100, Math.round(convenience.score!))) : 0;
+
+  return (
+    <div className="convenience-box" aria-label="Convenience score">
+      <div className="convenience-header">
+        <span className={`convenience-status is-${meta.tone}`}>
+          <Icon name={meta.icon} size={14} />
+          <span>{meta.label}</span>
+        </span>
+        <span className="convenience-score-val tabular">
+          {hasScore ? (
+            <>
+              <strong>{clampedScore}</strong>/100 convenience
+            </>
+          ) : (
+            'Score unavailable'
+          )}
+        </span>
+      </div>
+      {hasScore && (
+        <div className="convenience-bar" role="progressbar" aria-valuenow={clampedScore} aria-valuemin={0} aria-valuemax={100} aria-label={`Convenience score ${clampedScore} out of 100`}>
+          <div className={`convenience-bar-fill is-${meta.tone}`} style={{ width: `${clampedScore}%` }} />
+        </div>
+      )}
+      {convenience.reasons?.length > 0 && (
+        <p className="convenience-reasons">{convenience.reasons.slice(0, 3).join(' · ')}</p>
+      )}
+      {convenience.unmetRequirements?.length > 0 && (
+        <p className="convenience-alert is-danger">
+          <Icon name="alert" size={14} />
+          <span>Unmet: {convenience.unmetRequirements.join(', ')}</span>
+        </p>
+      )}
+      {convenience.unknownRequirements?.length > 0 && (
+        <p className="convenience-alert is-warning">
+          <Icon name="info" size={14} />
+          <span>Needs verification: {convenience.unknownRequirements.join(', ')}</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
 function TrainTimetable({ legs, interchange }: { legs: JourneyLeg[]; interchange?: number }) {
   const { scenario, lang, t } = useApp();
 
@@ -67,7 +136,12 @@ function TrainTimetable({ legs, interchange }: { legs: JourneyLeg[]; interchange
               {index > 0 && interchange != null && (
                 <p className="train-timetable-transfer">{t('results.changeWait', { minutes: interchange })}</p>
               )}
-              <p className="train-timetable-service"><strong>{leg.serviceName || leg.serviceId}</strong></p>
+              <p className="train-timetable-service">
+                <strong>{leg.serviceName || leg.serviceId}</strong>{' '}
+                <span className="train-timetable-meta">
+                  ({leg.railType === 'bullet' ? 'Bullet' : 'Local'} · {fmtFare(leg.fare)})
+                </span>
+              </p>
               <ol className="train-timetable-stops">
                 {journeyStops.map((stop) => (
                   <li key={stop.station}>
@@ -100,10 +174,10 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
   const party = initialQs.get('party') || '1';
   const [firstMile, setFirstMile] = useState(initialQs.get('firstMile') || 'bus');
   const [lastMile, setLastMile] = useState(initialQs.get('lastMile') || 'bus');
-  const [sort, setSort] = useState<'fastest' | 'cheapest' | 'effort'>(() => {
+  const [sort, setSort] = useState<'convenience' | 'fastest' | 'cheapest' | 'effort'>(() => {
     const s = initialQs.get('sort');
-    if (s === 'cheapest' || s === 'effort' || s === 'fastest') return s;
-    return 'fastest';
+    if (s === 'cheapest' || s === 'effort' || s === 'fastest' || s === 'convenience') return s;
+    return 'convenience';
   });
 
   const [budget, setBudget] = useState(
@@ -117,7 +191,10 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
   const [budgetScope, setBudgetScope] = useState<'rail' | 'door'>(
     initialQs.get('budgetScope') === 'door' ? 'door' : 'rail'
   );
-  const stepFree = initialQs.get('stepFree') === 'true';
+  const a11yProfile = useMemo(() => loadA11yProfile(), []);
+  const [stepFree, setStepFree] = useState(
+    () => initialQs.get('stepFree') === 'true' || Boolean(loadA11yProfile()?.stepFreeRequired)
+  );
   const [journeys, setJourneys] = useState<any[]>([]);
   const [excluded, setExcluded] = useState<Array<{ journeyId?: string; id?: string; reason: string; detail?: string }>>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -145,8 +222,26 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
       sp.set('budgetScope', budgetScope);
     }
     if (stepFree) sp.set('stepFree', 'true');
+    const boolKeys = [
+      'wheelchairSpaceRequired',
+      'boardingAssistanceRequested',
+      'visualGuidance',
+      'hearingVisualAlerts',
+      'limitedMobility',
+      'caregiver',
+      'spokenGuidance',
+    ] as const;
+    for (const k of boolKeys) {
+      if (initialQs.get(k) === 'true' || a11yProfile?.[k]) {
+        sp.set(k, 'true');
+      }
+    }
+    const extraMins = initialQs.get('extraTransferMinutes') || (a11yProfile?.extraTransferMinutes ? String(a11yProfile.extraTransferMinutes) : '');
+    if (extraMins && Number(extraMins) > 0) sp.set('extraTransferMinutes', extraMins);
+    const seatPref = initialQs.get('seatPreference') || a11yProfile?.seatPreference;
+    if (seatPref && seatPref !== 'any') sp.set('seatPreference', seatPref);
     return sp;
-  }, [from, to, mode, party, date, firstMile, lastMile, sort, budget, budgetMode, budgetScope, stepFree]);
+  }, [from, to, mode, party, date, firstMile, lastMile, sort, budget, budgetMode, budgetScope, stepFree, initialQs, a11yProfile]);
 
   useEffect(() => {
     let cancelled = false;
@@ -233,7 +328,15 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
             {cityName(from)} <span className="journey-heading-arrow" aria-hidden="true">→</span>
             <span className="sr-only"> to </span> {cityName(to)}
           </h1>
-          <p>{fmtDateLabel(date)} <span aria-hidden="true">·</span> {party} adult{Number(party) > 1 ? 's' : ''}</p>
+          <p>
+            {fmtDateLabel(date)} <span aria-hidden="true">·</span> {party} adult{Number(party) > 1 ? 's' : ''}
+            {!playable && (
+              <span className="results-planning-badge" style={{ marginInlineStart: 10 }}>
+                <Icon name="info" size={14} />
+                <span>Planning only · Non-bookable</span>
+              </span>
+            )}
+          </p>
         </div>
         <button type="button" className="btn-outline" onClick={editSearch}>Edit search</button>
       </header>
@@ -241,15 +344,18 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
       <div className="card results-controls">
         <div className="results-sort">
           <span id="results-sort-label">Sort by</span>
-          <div className="results-sort-buttons" role="group" aria-labelledby="results-sort-label">
+          <div className="results-sort-buttons" role="tablist" aria-labelledby="results-sort-label">
             {([
-              { id: 'fastest', label: t('results.earliest') },
+              { id: 'convenience', label: 'Recommended' },
               { id: 'cheapest', label: t('results.cheapest') },
+              { id: 'fastest', label: 'Fastest' },
               { id: 'effort', label: t('results.effort') },
             ] as const).map((option) => (
               <button
                 key={option.id}
                 type="button"
+                role="tab"
+                aria-selected={sort === option.id}
                 aria-pressed={sort === option.id}
                 onClick={() => setSort(option.id)}
               >
@@ -373,11 +479,26 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                   ) : (
                     <>
                       <h3>No matching services</h3>
-                      <p>Try both train types, choose 29 January, or relax your budget cap.</p>
+                      <p>
+                        {excluded.length > 0
+                          ? `Filtered out ${excluded.length} option${excluded.length === 1 ? '' : 's'}: ${excluded.map((e) => e.detail || e.reason.replace(/_/g, ' ')).slice(0, 2).join('; ')}.`
+                          : 'Try both train types, choose 29 January, or relax your budget cap.'}
+                      </p>
                       <div className="journey-actions">
-                        <button type="button" className="btn" onClick={() => setMode('both')}>Show both train types</button>
+                        {mode !== 'both' && (
+                          <button type="button" className="btn" onClick={() => setMode('both')}>Show both train types</button>
+                        )}
+                        {date !== '2027-01-29' && (
+                          <button type="button" className="btn-outline" onClick={() => setDate('2027-01-29')}>Switch to 29 Jan (Demo)</button>
+                        )}
                         {budgetMode === 'strict' && budget && (
                           <button type="button" className="btn-outline" onClick={() => setBudgetMode('soft')}>Switch to soft budget</button>
+                        )}
+                        {budget && (
+                          <button type="button" className="btn-outline" onClick={() => setBudget('')}>Clear budget cap</button>
+                        )}
+                        {stepFree && (
+                          <button type="button" className="btn-outline" onClick={() => setStepFree(false)}>Clear step-free filter</button>
                         )}
                       </div>
                     </>
@@ -408,7 +529,18 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                               {railChip(leg.railType)}
                             </span>
                           ))}
-                          {selected && <span className="journey-option-selected"><span aria-hidden="true">✓</span> Selected</span>}
+                          {(!playable || journey.planningOnly) && (
+                            <span className="results-planning-badge">
+                              <Icon name="info" size={13} />
+                              <span>Planning only</span>
+                            </span>
+                          )}
+                          {selected && (
+                            <span className="journey-option-selected">
+                              <Icon name="check" size={14} />
+                              <span>Selected</span>
+                            </span>
+                          )}
                         </span>
                         <span className="journey-option-facts">
                           <span className="journey-option-time">
@@ -435,6 +567,7 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                       </button>
 
                       <div className="journey-option-detail">
+                        <ConveniencePanel convenience={journey.convenience} />
                         {journey.decidingDifference && <p className="journey-option-difference">{journey.decidingDifference}</p>}
                         {exception && (
                           <p className="journey-option-warning">
@@ -458,9 +591,24 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                               View route <span aria-hidden="true">↓</span>
                             </button>
                           )}
-                          <button type="button" className="btn-outline" onClick={() => handleContinue(journey)}>
-                            {t('results.continueSeats')} <span aria-hidden="true">→</span>
-                          </button>
+                          {!playable || journey.planningOnly ? (
+                            <button
+                              type="button"
+                              className="btn-outline"
+                              onClick={() => {
+                                const params = new URLSearchParams({ from: 'BSR', to: 'ADI', date, mode, party });
+                                navigate('/results?' + params.toString());
+                              }}
+                            >
+                              <span>Search bookable BSR–ADI</span>
+                              <Icon name="chevron-right" size={16} />
+                            </button>
+                          ) : (
+                            <button type="button" className="btn-outline" onClick={() => handleContinue(journey)}>
+                              <span>{t('results.continueSeats')}</span>
+                              <Icon name="chevron-right" size={16} />
+                            </button>
+                          )}
                         </div>
                       </div>
                     </article>
@@ -550,9 +698,24 @@ export default function Results({ navigate }: { navigate: (to: string) => void }
                   </dl>
                 </section>
 
-                <button type="button" className="btn selected-journey-next" onClick={() => handleContinue(selectedJourney)}>
-                  {t('results.continueSeats')} <span aria-hidden="true">→</span>
-                </button>
+                {!playable || selectedJourney.planningOnly ? (
+                  <button
+                    type="button"
+                    className="btn selected-journey-next"
+                    onClick={() => {
+                      const params = new URLSearchParams({ from: 'BSR', to: 'ADI', date, mode, party });
+                      navigate('/results?' + params.toString());
+                    }}
+                  >
+                    <span>Search bookable BSR–ADI</span>
+                    <Icon name="chevron-right" size={16} />
+                  </button>
+                ) : (
+                  <button type="button" className="btn selected-journey-next" onClick={() => handleContinue(selectedJourney)}>
+                    <span>{t('results.continueSeats')}</span>
+                    <Icon name="chevron-right" size={16} />
+                  </button>
+                )}
               </section>
             )}
           </div>

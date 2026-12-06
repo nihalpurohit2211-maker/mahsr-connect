@@ -2,7 +2,7 @@
 
 .route-map-frame {
   position: relative;
-  border-radius: 14px;
+  border-radius: var(--radius, 8px);
   overflow: hidden;
   border: 1px solid var(--border);
   background: #eef2f7;
@@ -32,9 +32,9 @@ html[data-theme='dark'] .route-map-live.leaflet-container {
 /* Zoom + attribution controls */
 .route-map-live .leaflet-control-zoom {
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-md, 6px);
   overflow: hidden;
-  box-shadow: 0 6px 18px rgba(15, 32, 60, 0.16);
+  box-shadow: var(--shadow);
 }
 
 .route-map-live .leaflet-control-zoom a {
@@ -91,6 +91,12 @@ html[data-theme='dark'] .route-map-live.leaflet-container {
 
 .rm-marker.is-stop {
   border-color: #8aa0bd;
+}
+
+.rm-marker.is-transfer {
+  background: var(--panel, #fff);
+  border-color: var(--warning, #A85D12);
+  transform: scale(0.9);
 }
 
 /* Animated train marker */
@@ -157,7 +163,7 @@ html[data-theme='dark'] .route-map-live.leaflet-container {
   }
 }
 
-/* Live badge */
+/* Live badge & fit button */
 .route-map-live-badge {
   position: absolute;
   top: 10px;
@@ -166,50 +172,99 @@ html[data-theme='dark'] .route-map-live.leaflet-container {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 9px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--panel, #fff) 88%, transparent);
-  backdrop-filter: blur(8px);
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: 0.07em;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm, 4px);
+  border: 1px solid var(--border);
+  background: var(--panel, #fff);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--text, #132744);
-  box-shadow: 0 4px 14px rgba(15, 32, 60, 0.16);
+  color: var(--text, #13233B);
+  box-shadow: var(--shadow);
   pointer-events: none;
+}
+
+.route-map-fit-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 500;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm, 4px);
+  border: 1px solid var(--border);
+  background: var(--panel, #fff);
+  color: var(--text, #13233B);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+}
+
+.route-map-fit-btn:hover {
+  border-color: var(--action, #0756C9);
+  color: var(--action, #0756C9);
+}
+
+.route-map-fit-btn.is-inline {
+  position: static;
+  box-shadow: none;
 }
 
 .route-map-live-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #2fbf71;
-  box-shadow: 0 0 0 3px rgba(47, 191, 113, 0.22);
+  background: var(--positive, #16764B);
   animation: rmBlink 2s ease-in-out infinite;
 }
 
-.route-map-tile-note {
+/* Offline SVG schematic fallback */
+.route-map-offline {
   position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 22px;
-  z-index: 500;
-  margin: 0;
-  padding: 8px 11px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--panel, #fff) 94%, transparent);
-  border: 1px solid var(--border);
+  inset: 0;
+  z-index: 600;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: var(--panel, #fff);
+  color: var(--text, #13233B);
+}
+
+.route-map-offline-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-soft, #EDF1F6);
   font-size: 12px;
-  color: var(--text-muted, #5b6b82);
-  box-shadow: 0 8px 22px rgba(15, 32, 60, 0.14);
+  font-weight: 650;
+}
+
+.route-map-offline-svg {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: block;
+}
+
+.route-map-offline-caption {
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg, #F5F7FA);
+  font-size: 11.5px;
+  color: var(--text-muted, #53657B);
 }
 
 /* Popups */
 .route-map-live .leaflet-popup-content-wrapper {
-  border-radius: 11px;
+  border-radius: var(--radius-md, 6px);
   background: var(--panel, #fff);
-  color: var(--text, #132744);
-  box-shadow: 0 14px 34px rgba(15, 32, 60, 0.22);
+  color: var(--text, #13233B);
+  box-shadow: var(--shadow-lg);
   animation: rmPopupIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -247,8 +302,13 @@ html[data-theme='dark'] .route-map-live.leaflet-container {
 
 .rm-popup-time {
   font-size: 12px;
-  color: var(--text-muted, #5b6b82);
+  color: var(--text-muted, #53657B);
   font-variant-numeric: tabular-nums;
+}
+
+.rm-popup-accuracy {
+  font-size: 11px;
+  color: var(--text-muted, #53657B);
 }
 
 .rm-popup small {

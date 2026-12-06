@@ -5,14 +5,17 @@ import { isPlayablePair, translateStation } from '../i18n/translations';
 import { useOnboarding } from '../hooks/useOnboarding';
 import { onboardingSteps } from '../utils/engagement';
 import OnboardingCoach from '../components/OnboardingCoach';
+import Icon from '../components/Icon';
+import type { AccessibilityProfile } from '../types/api';
 
 interface StationOption {
   code: string;
   name: string;
+  aliases?: string;
 }
 
 const DEFAULT_STATIONS: StationOption[] = [
-  { code: 'M', name: 'Mumbai BKC' },
+  { code: 'M', name: 'Mumbai BKC', aliases: 'BKC, Bandra Kurla' },
   { code: 'THN', name: 'Thane' },
   { code: 'VIR', name: 'Virar' },
   { code: 'BSR', name: 'Boisar' },
@@ -20,14 +23,67 @@ const DEFAULT_STATIONS: StationOption[] = [
   { code: 'BLM', name: 'Bilimora' },
   { code: 'SRT', name: 'Surat' },
   { code: 'BRC', name: 'Bharuch' },
-  { code: 'VDD', name: 'Vadodara' },
+  { code: 'VDD', name: 'Vadodara', aliases: 'Baroda' },
   { code: 'AND', name: 'Anand' },
-  { code: 'ADI', name: 'Ahmedabad' },
+  { code: 'ADI', name: 'Ahmedabad', aliases: 'Amdavad' },
   { code: 'SBR', name: 'Sabarmati' },
 ];
 
-const MIN_DATE = '2027-01-28';
-const MAX_DATE = '2027-03-29';
+const STATION_ALIAS_MAP: Record<string, string> = {
+  m: 'M',
+  bkc: 'M',
+  mumbai: 'M',
+  'mumbai bkc': 'M',
+  bandra: 'M',
+  'bandra kurla': 'M',
+  thn: 'THN',
+  thane: 'THN',
+  vir: 'VIR',
+  virar: 'VIR',
+  bsr: 'BSR',
+  boisar: 'BSR',
+  vap: 'VAP',
+  vapi: 'VAP',
+  blm: 'BLM',
+  bilimora: 'BLM',
+  srt: 'SRT',
+  surat: 'SRT',
+  brc: 'BRC',
+  bharuch: 'BRC',
+  vdd: 'VDD',
+  vadodara: 'VDD',
+  baroda: 'VDD',
+  and: 'AND',
+  anand: 'AND',
+  adi: 'ADI',
+  ahmedabad: 'ADI',
+  amdavad: 'ADI',
+  sbr: 'SBR',
+  sabarmati: 'SBR',
+};
+
+function resolveStationAlias(input: string | null): string | null {
+  if (!input) return null;
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const upper = trimmed.toUpperCase();
+  if (DEFAULT_STATIONS.some((s) => s.code === upper)) return upper;
+  return STATION_ALIAS_MAP[trimmed.toLowerCase()] || null;
+}
+
+function loadA11yProfile(): AccessibilityProfile | null {
+  try {
+    const raw = localStorage.getItem('mahsr_a11y_profile');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as AccessibilityProfile) : null;
+  } catch {
+    return null;
+  }
+}
+
+const DEFAULT_MIN_DATE = '2027-01-28';
+const DEFAULT_MAX_DATE = '2027-03-29';
 const DEFAULT_DATE = '2027-01-29';
 
 interface OperatingDate {
@@ -35,6 +91,7 @@ interface OperatingDate {
   dayName: string;
   dayMonth: string;
   badge?: string;
+  h1Seats?: number;
 }
 
 const DEMO_BADGES: Record<string, string> = {
@@ -44,29 +101,31 @@ const DEMO_BADGES: Record<string, string> = {
 };
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTH_NAMES = ['Jan', 'Feb', 'Mar'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function buildOperatingDates(): OperatingDate[] {
+function formatOperatingDate(iso: string, badge?: string, h1Seats?: number): OperatingDate {
+  const dt = new Date(iso + 'T00:00:00Z');
+  return {
+    value: iso,
+    dayName: Number.isNaN(dt.getTime()) ? '' : DAY_NAMES[dt.getUTCDay()],
+    dayMonth: Number.isNaN(dt.getTime()) ? iso : `${dt.getUTCDate()} ${MONTH_NAMES[dt.getUTCMonth()]}`,
+    badge,
+    h1Seats,
+  };
+}
+
+function buildOperatingDates(startIso = DEFAULT_MIN_DATE, endIso = DEFAULT_MAX_DATE): OperatingDate[] {
   const dates: OperatingDate[] = [];
-  const start = Date.UTC(2027, 0, 28);
-  const end = Date.UTC(2027, 2, 29);
+  const start = Date.parse(startIso + 'T00:00:00Z');
+  const end = Date.parse(endIso + 'T00:00:00Z');
   for (let ms = start; ms <= end; ms += 86400000) {
-    const dt = new Date(ms);
-    const y = dt.getUTCFullYear();
-    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(dt.getUTCDate()).padStart(2, '0');
-    const value = `${y}-${m}-${d}`;
-    dates.push({
-      value,
-      dayName: DAY_NAMES[dt.getUTCDay()],
-      dayMonth: `${dt.getUTCDate()} ${MONTH_NAMES[dt.getUTCMonth()]}`,
-      badge: DEMO_BADGES[value],
-    });
+    const iso = new Date(ms).toISOString().slice(0, 10);
+    dates.push(formatOperatingDate(iso, DEMO_BADGES[iso]));
   }
   return dates;
 }
 
-const OPERATING_DATES = buildOperatingDates();
+const FALLBACK_OPERATING_DATES = buildOperatingDates();
 
 const FIRST_MILE_OPTIONS = [
   { value: 'bus', label: 'Local B1 bus' },
@@ -96,6 +155,10 @@ function isQuotaOption(val: string | null): val is QuotaOption {
 export default function Search({ navigate }: { navigate: (to: string) => void }) {
   const { scenario, lang, t } = useApp();
   const [stations, setStations] = useState<StationOption[]>(DEFAULT_STATIONS);
+  const [operatingDates, setOperatingDates] = useState<OperatingDate[]>(FALLBACK_OPERATING_DATES);
+  const [minDate, setMinDate] = useState(DEFAULT_MIN_DATE);
+  const [maxDate, setMaxDate] = useState(DEFAULT_MAX_DATE);
+  const [a11yProfile, setA11yProfile] = useState<AccessibilityProfile | null>(() => loadA11yProfile());
 
   const [from, setFrom] = useState('BSR');
   const [to, setTo] = useState('ADI');
@@ -115,7 +178,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
   const [budget, setBudget] = useState('');
   const [budgetMode, setBudgetMode] = useState<'soft' | 'strict'>('soft');
   const [budgetScope, setBudgetScope] = useState<'rail' | 'door'>('rail');
-  const [stepFree, setStepFree] = useState(false);
+  const [stepFree, setStepFree] = useState(() => Boolean(loadA11yProfile()?.stepFreeRequired));
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -137,25 +200,58 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
   const [planFollowup, setPlanFollowup] = useState<string | null>(null);
 
   useEffect(() => {
+    const qs = new URLSearchParams(window.location.search);
+    const qDate = qs.get('date');
+
     api
       .stations()
       .then((list) => {
         if (Array.isArray(list) && list.length > 0) {
           setStations(
-            list.map((s: any) => ({
-              code: s.code || s.id,
-              name: s.name,
-            }))
+            list.map((s: any) => {
+              const code = s.code || s.id;
+              const def = DEFAULT_STATIONS.find((d) => d.code === code);
+              return {
+                code,
+                name: s.name,
+                aliases: def?.aliases,
+              };
+            })
           );
         }
       })
       .catch(() => {});
 
-    const qs = new URLSearchParams(window.location.search);
-    if (qs.get('from')) setFrom(qs.get('from')!);
-    if (qs.get('to')) setTo(qs.get('to')!);
-    const qDate = qs.get('date');
-    if (qDate && OPERATING_DATES.some((d) => d.value === qDate)) setDate(qDate);
+    api
+      .calendar()
+      .then((cal) => {
+        if (cal && Array.isArray(cal.dates) && cal.dates.length > 0) {
+          const mapped = cal.dates.map((d) => {
+            let badge = DEMO_BADGES[d.date];
+            if (!badge) {
+              if (d.isDefault) badge = 'Demo';
+              else if (d.isScenarioDate && d.h1Seats === 0) badge = 'Full H1';
+              else if (d.isScenarioDate) badge = 'Open';
+            }
+            return formatOperatingDate(d.date, badge, d.h1Seats);
+          });
+          setOperatingDates(mapped);
+          setMinDate(cal.start);
+          setMaxDate(cal.end);
+          if (qDate && mapped.some((d) => d.value === qDate)) {
+            setDate(qDate);
+          } else if (cal.defaultDate && mapped.some((d) => d.value === cal.defaultDate)) {
+            setDate(cal.defaultDate);
+          }
+        }
+      })
+      .catch(() => {});
+
+    const resolvedFrom = resolveStationAlias(qs.get('from'));
+    if (resolvedFrom) setFrom(resolvedFrom);
+    const resolvedTo = resolveStationAlias(qs.get('to'));
+    if (resolvedTo) setTo(resolvedTo);
+    if (qDate && FALLBACK_OPERATING_DATES.some((d) => d.value === qDate)) setDate(qDate);
     const qMode = qs.get('mode');
     if (qMode === 'bullet' || qMode === 'regular' || qMode === 'both') setMode(qMode);
     const qQuota = qs.get('quota');
@@ -182,7 +278,15 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
     if (qs.get('budgetScope') === 'door' || qs.get('budgetScope') === 'rail') {
       setBudgetScope(qs.get('budgetScope') as 'rail' | 'door');
     }
-    if (qs.get('stepFree') === 'true') setStepFree(true);
+    const storedProfile = loadA11yProfile();
+    setA11yProfile(storedProfile);
+    if (qs.get('stepFree') === 'true') {
+      setStepFree(true);
+    } else if (qs.get('stepFree') === 'false') {
+      setStepFree(false);
+    } else if (storedProfile?.stepFreeRequired) {
+      setStepFree(true);
+    }
   }, []);
 
   const handleQuotaChange = (nextQuota: QuotaOption) => {
@@ -215,6 +319,21 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
       sp.set('budgetScope', budgetScope);
     }
     if (stepFree) sp.set('stepFree', 'true');
+    if (a11yProfile) {
+      if (a11yProfile.wheelchairSpaceRequired) sp.set('wheelchairSpaceRequired', 'true');
+      if (a11yProfile.boardingAssistanceRequested) sp.set('boardingAssistanceRequested', 'true');
+      if (a11yProfile.visualGuidance) sp.set('visualGuidance', 'true');
+      if (a11yProfile.hearingVisualAlerts) sp.set('hearingVisualAlerts', 'true');
+      if (a11yProfile.limitedMobility) sp.set('limitedMobility', 'true');
+      if (a11yProfile.caregiver) sp.set('caregiver', 'true');
+      if (a11yProfile.spokenGuidance) sp.set('spokenGuidance', 'true');
+      if (typeof a11yProfile.extraTransferMinutes === 'number' && a11yProfile.extraTransferMinutes > 0) {
+        sp.set('extraTransferMinutes', String(a11yProfile.extraTransferMinutes));
+      }
+      if (a11yProfile.seatPreference && a11yProfile.seatPreference !== 'any') {
+        sp.set('seatPreference', a11yProfile.seatPreference);
+      }
+    }
     return sp;
   };
 
@@ -246,9 +365,11 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
     try {
       const res: any = await api.guide({ query: planQuery });
       const pf = res?.parsedFields || {};
-      if (pf.from) setFrom(pf.from);
-      if (pf.to) setTo(pf.to);
-      if (pf.date && OPERATING_DATES.some((d) => d.value === pf.date)) setDate(pf.date);
+      const resolvedFrom = resolveStationAlias(pf.from);
+      if (resolvedFrom) setFrom(resolvedFrom);
+      const resolvedTo = resolveStationAlias(pf.to);
+      if (resolvedTo) setTo(resolvedTo);
+      if (pf.date && operatingDates.some((d) => d.value === pf.date)) setDate(pf.date);
       if (pf.mode === 'bullet' || pf.mode === 'regular' || pf.mode === 'both') setMode(pf.mode);
       if (pf.budget != null) {
         setBudget(String(pf.budget));
@@ -280,12 +401,12 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
 
   const activeDateIndex = Math.max(
     0,
-    OPERATING_DATES.findIndex((d) => d.value === date)
+    operatingDates.findIndex((d) => d.value === date)
   );
-  const activeDateObj = OPERATING_DATES[activeDateIndex] ?? OPERATING_DATES[0];
+  const activeDateObj = operatingDates[activeDateIndex] ?? operatingDates[0];
   const sliderPercent =
-    OPERATING_DATES.length > 1
-      ? (activeDateIndex / (OPERATING_DATES.length - 1)) * 100
+    operatingDates.length > 1
+      ? (activeDateIndex / (operatingDates.length - 1)) * 100
       : 0;
 
   return (
@@ -295,7 +416,8 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
           <h1>{t('search.title')}</h1>
           <p>{t('search.subtitle')}</p>
           <button type="button" className="search-tour-btn" onClick={onboarding.startOnboarding}>
-            <span aria-hidden="true">✦</span> Take the 30-second tour
+            <Icon name="info" size={16} />
+            <span>Take the 30-second tour</span>
           </button>
         </header>
         <div className="search-panel">
@@ -306,7 +428,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                 <select id="search-from" value={from} onChange={(e) => setFrom(e.target.value)}>
                   {stations.map((s) => (
                     <option key={s.code} value={s.code} disabled={s.code === to}>
-                      {translateStation(lang, s.code, s.name)} ({s.code})
+                      {translateStation(lang, s.code, s.name)} ({s.code}{s.aliases ? ` · ${s.aliases}` : ''})
                     </option>
                   ))}
                 </select>
@@ -328,7 +450,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                 <select id="search-to" value={to} onChange={(e) => setTo(e.target.value)}>
                   {stations.map((s) => (
                     <option key={s.code} value={s.code} disabled={s.code === from}>
-                      {translateStation(lang, s.code, s.name)} ({s.code})
+                      {translateStation(lang, s.code, s.name)} ({s.code}{s.aliases ? ` · ${s.aliases}` : ''})
                     </option>
                   ))}
                 </select>
@@ -343,15 +465,18 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
               >
                 <span
                   style={{
-                    display: 'inline-block',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
                     padding: '2px 8px',
-                    borderRadius: 999,
+                    borderRadius: 4,
                     background: 'var(--amber)',
                     color: 'var(--ink-on-amber)',
                     fontWeight: 700,
-                    fontSize: 11.5,
+                    fontSize: 12,
                   }}
                 >
+                  <Icon name="info" size={14} />
                   {t('search.planningOnly')}
                 </span>
                 <span>{t('search.planningOnlyNote')}</span>
@@ -364,12 +489,12 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                 <input
                   id="search-date"
                   type="date"
-                  min={MIN_DATE}
-                  max={MAX_DATE}
+                  min={minDate}
+                  max={maxDate}
                   value={date}
                   onChange={(e) => {
                     const value = e.target.value;
-                    if (OPERATING_DATES.some((day) => day.value === value)) setDate(value);
+                    if (operatingDates.some((day) => day.value === value)) setDate(value);
                   }}
                 />
               </div>
@@ -423,21 +548,21 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                       aria-label="Previous day"
                       title="Previous day"
                       disabled={activeDateIndex <= 0}
-                      onClick={() => setDate(OPERATING_DATES[Math.max(0, activeDateIndex - 1)].value)}
+                      onClick={() => setDate(operatingDates[Math.max(0, activeDateIndex - 1)].value)}
                     >
-                      ‹
+                      <Icon name="chevron-left" size={16} />
                     </button>
                     <button
                       type="button"
                       className="date-step-btn"
                       aria-label="Next day"
                       title="Next day"
-                      disabled={activeDateIndex >= OPERATING_DATES.length - 1}
+                      disabled={activeDateIndex >= operatingDates.length - 1}
                       onClick={() =>
-                        setDate(OPERATING_DATES[Math.min(OPERATING_DATES.length - 1, activeDateIndex + 1)].value)
+                        setDate(operatingDates[Math.min(operatingDates.length - 1, activeDateIndex + 1)].value)
                       }
                     >
-                      ›
+                      <Icon name="chevron-right" size={16} />
                     </button>
                   </div>
                 </div>
@@ -449,27 +574,27 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                     <input
                       type="range"
                       min={0}
-                      max={OPERATING_DATES.length - 1}
+                      max={operatingDates.length - 1}
                       step={1}
                       value={activeDateIndex}
                       role="slider"
                       aria-valuemin={0}
-                      aria-valuemax={OPERATING_DATES.length - 1}
+                      aria-valuemax={operatingDates.length - 1}
                       aria-valuenow={activeDateIndex}
                       aria-label="Slide bullet train to pick travel date"
                       aria-valuetext={`${activeDateObj.dayName}, ${activeDateObj.dayMonth}`}
                       className="date-range-slider"
                       onChange={(e) => {
                         const idx = Number(e.target.value);
-                        const target = OPERATING_DATES[idx];
+                        const target = operatingDates[idx];
                         if (target) setDate(target.value);
                       }}
                       onKeyDown={(e) => {
                         const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
                         if (!step) return;
                         e.preventDefault();
-                        const next = Math.min(Math.max(activeDateIndex + step, 0), OPERATING_DATES.length - 1);
-                        setDate(OPERATING_DATES[next].value);
+                        const next = Math.min(Math.max(activeDateIndex + step, 0), operatingDates.length - 1);
+                        setDate(operatingDates[next].value);
                       }}
                     />
                     <div className="date-rail-thumb-badge" aria-hidden="true">
@@ -514,7 +639,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                       </div>
                     </div>
                     <div className="date-track-stops">
-                      {OPERATING_DATES.map((d) => (
+                      {operatingDates.map((d) => (
                         <button
                           key={d.value}
                           ref={(el) => {
@@ -661,7 +786,7 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                   </div>
                 </div>
 
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, cursor: 'pointer', minHeight: 36 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, cursor: 'pointer', minHeight: 44 }}>
                   <input
                     type="checkbox"
                     checked={stepFree}
@@ -670,6 +795,15 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
                   />
                   Step-free access required (lifts &amp; ramps only)
                 </label>
+                {a11yProfile && (
+                  <div className="status info" role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, marginTop: 4 }}>
+                    <Icon name="accessibility" size={16} />
+                    <span>
+                      Saved accessibility profile applied
+                      {a11yProfile.extraTransferMinutes ? ` (+${a11yProfile.extraTransferMinutes} min transfer buffer)` : ''}.
+                    </span>
+                  </div>
+                )}
               </div>
             </details>
 
@@ -680,7 +814,8 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
             )}
 
             <button type="submit" className="btn" disabled={busy} style={{ width: '100%' }}>
-              {busy ? 'Searching…' : `${t('search.findJourneys')} →`}
+              <Icon name="search" size={18} />
+              <span>{busy ? 'Searching…' : t('search.findJourneys')}</span>
             </button>
           </form>
 
