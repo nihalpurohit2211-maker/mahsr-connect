@@ -10,6 +10,7 @@
     "start": "npm run build && node server.js",
     "reset": "powershell -Command \"Remove-Item -Force data/mahsr.sqlite -ErrorAction SilentlyContinue; Remove-Item -Force data/mahsr.sqlite-wal -ErrorAction SilentlyContinue; Remove-Item -Force data/mahsr.sqlite-shm -ErrorAction SilentlyContinue; Write-Host 'demo world reset'\"",
     "test": "node tests/run.js",
+    "test:ui": "node scripts/qa/run-ui.js",
     "qr:test": "node tests/qr.js",
     "check:type": "tsc --noEmit -p client/tsconfig.json"
   },
@@ -23,6 +24,7 @@
     "sql.js": "^1.10.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/express": "^4.17.21",
     "@types/node": "^22.13.0",
     "@types/react": "^18.3.12",
