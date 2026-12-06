@@ -924,17 +924,6 @@ export default function StationSchematic({
                   strokeWidth={1}
                   strokeDasharray={style.dash}
                 />
-                <text
-                  x={zone.x + 8}
-                  y={zone.y + 12}
-                  fontSize="8.5"
-                  fontWeight="700"
-                  letterSpacing="0.05em"
-                  fill={style.fg}
-                  opacity={0.85}
-                >
-                  {zone.label}
-                </text>
               </g>
             );
           })}
@@ -1238,7 +1227,7 @@ export default function StationSchematic({
                 {isTarget && (
                   <text
                     x={node.x}
-                    y={node.y - 18}
+                    y={node.type === 'platform' ? node.y + 34 : node.y - 18}
                     textAnchor="middle"
                     fontSize="11.5"
                     fontWeight="800"
