@@ -44,6 +44,10 @@ const STATION_ART_MAPS: Record<string, { src: string; alt: string }> = {
     src: '/art/stations/adi-map.jpg',
     alt: 'Ahmedabad High-Speed Rail Arrival Terminal architectural top-down wayfinding map',
   },
+  MMCT: {
+    src: '/art/stations/mmct-map.jpg',
+    alt: 'Mumbai Central Conventional Rail Terminal architectural top-down wayfinding map',
+  },
 };
 
 const STATION_3D_MAPS: Record<string, { src: string; alt: string; perspective?: boolean; anchors?: Record<string, [number, number]> }> = {
@@ -104,6 +108,31 @@ const STATION_3D_MAPS: Record<string, { src: string; alt: string; perspective?: 
     src: '/art/stations/srt-map.jpg',
     alt: 'Surat High-Speed Rail Interchange 3D perspective architectural view',
     perspective: true,
+  },
+  MMCT: {
+    src: '/art/stations/mmct-map.jpg',
+    alt: 'Mumbai Central Conventional Rail Terminal 3D perspective architectural view',
+    perspective: true,
+    anchors: {
+      main_entrance: [245, 290],
+      suburban_entrance: [245, 110],
+      taxi_stand: [140, 470],
+      ticket_hall: [365, 290],
+      help_desk: [355, 395],
+      lift_l0: [450, 285],
+      stairs_l0: [475, 185],
+      lift_l1: [450, 285],
+      stairs_l1: [475, 185],
+      foot_overbridge: [580, 280],
+      pf1_gate: [645, 130],
+      pf2_gate: [645, 445],
+      pf1A: [755, 85],
+      pf1B: [835, 85],
+      pf1C: [910, 85],
+      pf2A: [755, 485],
+      pf2B: [835, 485],
+      pf2C: [910, 485],
+    },
   },
 };
 

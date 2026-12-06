@@ -613,7 +613,7 @@ export default function StationSchematic({
         aria-label="Station map view mode"
         style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}
       >
-        {['BSR', 'SRT', 'M', 'ADI'].includes(station?.id || '') ? (
+        {['BSR', 'SRT', 'M', 'MMCT', 'ADI'].includes(station?.id || '') ? (
           <>
             <button
               type="button"
