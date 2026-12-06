@@ -228,7 +228,7 @@ export default function StationSchematic({
   const platforms = station?.platforms || [];
 
   const [internalFloor, setInternalFloor] = useState<string>(() => floors[0]?.id || '');
-  const [viewMode, setViewMode] = useState<'overlay' | 'schematic'>('overlay');
+  const [viewMode, setViewMode] = useState<'3d' | 'overlay' | 'schematic'>('3d');
   const [filter, setFilter] = useState<FacilityFilter>('all');
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -605,12 +605,30 @@ export default function StationSchematic({
         {station.provenance?.source} — schematic for orientation only, not a certified navigation system.
       </p>
 
-      {/* View Mode Switcher: Map + Path Overlay vs Floor Schematic */}
+      {/* View Mode Switcher: 3D Model + Path vs 2D Plan + Path vs Floor Schematic */}
       <div
         role="group"
         aria-label="Station map view mode"
         style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}
       >
+        <button
+          type="button"
+          aria-pressed={viewMode === '3d'}
+          onClick={() => setViewMode('3d')}
+          style={{
+            minHeight: 40,
+            padding: '0 14px',
+            borderRadius: 6,
+            border: `1px solid ${viewMode === '3d' ? TOKENS.action : TOKENS.border}`,
+            background: viewMode === '3d' ? TOKENS.action : TOKENS.white,
+            color: viewMode === '3d' ? TOKENS.white : TOKENS.ink,
+            fontWeight: 650,
+            fontSize: 13,
+            cursor: 'pointer',
+          }}
+        >
+          3D Model + Path
+        </button>
         <button
           type="button"
           aria-pressed={viewMode === 'overlay'}
@@ -627,29 +645,31 @@ export default function StationSchematic({
             cursor: 'pointer',
           }}
         >
-          Map + Path Overlay
+          2D Plan + Path
         </button>
-        <button
-          type="button"
-          aria-pressed={viewMode === 'schematic'}
-          onClick={() => setViewMode('schematic')}
-          style={{
-            minHeight: 40,
-            padding: '0 14px',
-            borderRadius: 6,
-            border: `1px solid ${viewMode === 'schematic' ? TOKENS.action : TOKENS.border}`,
-            background: viewMode === 'schematic' ? TOKENS.action : TOKENS.white,
-            color: viewMode === 'schematic' ? TOKENS.white : TOKENS.ink,
-            fontWeight: 650,
-            fontSize: 13,
-            cursor: 'pointer',
-          }}
-        >
-          Floor Schematic
-        </button>
+        {!['BSR', 'SRT', 'M', 'ADI'].includes(station?.id || '') && (
+          <button
+            type="button"
+            aria-pressed={viewMode === 'schematic'}
+            onClick={() => setViewMode('schematic')}
+            style={{
+              minHeight: 40,
+              padding: '0 14px',
+              borderRadius: 6,
+              border: `1px solid ${viewMode === 'schematic' ? TOKENS.action : TOKENS.border}`,
+              background: viewMode === 'schematic' ? TOKENS.action : TOKENS.white,
+              color: viewMode === 'schematic' ? TOKENS.white : TOKENS.ink,
+              fontWeight: 650,
+              fontSize: 13,
+              cursor: 'pointer',
+            }}
+          >
+            Floor Schematic
+          </button>
+        )}
       </div>
 
-      {viewMode === 'overlay' && (
+      {(viewMode === '3d' || viewMode === 'overlay') && (
         <StationMapOverlay
           stationData={stationData}
           routeData={routeData}
@@ -659,6 +679,7 @@ export default function StationSchematic({
           bookedSeat={bookedSeat}
           liftClosed={liftClosed}
           onSelectNode={onSelectNode}
+          variant={viewMode === '3d' ? '3d' : '2d'}
         />
       )}
 

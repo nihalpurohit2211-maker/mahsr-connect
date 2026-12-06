@@ -457,32 +457,6 @@ export default function Search({ navigate }: { navigate: (to: string) => void })
               </div>
             </div>
 
-            {!isPlayablePair(from, to) && (
-              <div
-                className="status warn"
-                role="status"
-                style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 0, marginBottom: 0, fontSize: 12.5 }}
-              >
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    padding: '2px 8px',
-                    borderRadius: 4,
-                    background: 'var(--amber)',
-                    color: 'var(--ink-on-amber)',
-                    fontWeight: 700,
-                    fontSize: 12,
-                  }}
-                >
-                  <Icon name="info" size={14} />
-                  {t('search.planningOnly')}
-                </span>
-                <span>{t('search.planningOnlyNote')}</span>
-              </div>
-            )}
-
             <div className="search-date-fields">
               <div className="field" style={{ marginBottom: 0 }}>
                 <label htmlFor="search-date">{t('search.date')}</label>

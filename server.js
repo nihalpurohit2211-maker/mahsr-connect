@@ -33,6 +33,7 @@ const { normalizeAccessibilityProfile, computeConvenienceScore } = require('./se
 const servicesDomain = require('./server/services-domain');
 const stationRegistry = require('./data/stations');
 const stationGraph = require('./server/stations/graphEngine');
+const dbNeon = require('./server/db-neon');
 
 const { hhmmToMinutes, minutesToHhmm } = provider;
 
@@ -104,7 +105,9 @@ function transaction(fn) {
 
 function saveDb() {
   try {
-    fs.writeFileSync(DB_PATH, Buffer.from(db.export()));
+    const buf = Buffer.from(db.export());
+    fs.writeFileSync(DB_PATH, buf);
+    dbNeon.saveNeonSnapshot(buf);
   } catch (e) {
     console.warn('db save failed:', e.message);
   }
@@ -275,8 +278,8 @@ function createTables() {
 
 async function openDb() {
   const SQL = await initSqlJs();
-  let existing = null;
-  if (fs.existsSync(DB_PATH)) {
+  let existing = await dbNeon.loadNeonSnapshot();
+  if (!existing && fs.existsSync(DB_PATH)) {
     existing = fs.readFileSync(DB_PATH);
   }
   db = new SQL.Database(existing);
@@ -1057,7 +1060,12 @@ app.use((err, req, res, next) => {
 // health
 app.get('/api/health', (req, res) => {
   const ds = getDemoState();
-  res.json({ ok: true, demoDate: DEMO_DATE, clock: ds.clock });
+  res.json({
+    ok: true,
+    demoDate: DEMO_DATE,
+    clock: ds.clock,
+    storage: dbNeon.isNeonEnabled() ? 'neon-postgres' : 'sql.js',
+  });
 });
 
 // scenario / reference data

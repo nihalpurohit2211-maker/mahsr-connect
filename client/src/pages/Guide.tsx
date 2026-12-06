@@ -772,14 +772,73 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
     setActiveTripId,
   ]);
 
-  // Unified text + voice validation pipeline
+  // Unified text + voice validation pipeline (deterministic NLU + optional server LLM enrichment)
   const submitUtterance = (raw: string) => {
     const cleaned = raw.trim();
     if (!cleaned) return;
     setTextInput('');
     appendTranscript('you', cleaned);
     dispatch({ type: 'UTTERANCE', text: cleaned, demoToday });
+
+    const wordCount = cleaned.split(/\s+/).length;
+    const isPlanningStage = ['origin', 'destination', 'date', 'party', 'class', 'mode', 'options'].includes(
+      voiceState.stage
+    );
+    if (wordCount >= 3 && isPlanningStage) {
+      const history = transcript
+        .slice(-6)
+        .map((m) => ({ role: m.role === 'you' ? ('user' as const) : ('assistant' as const), content: m.text }));
+      api
+        .guide({ query: cleaned, history, tripId: activeTripId })
+        .then((res) => {
+          const pf = res?.parsedFields;
+          if (!pf) return;
+          const parts: string[] = [];
+          if (pf.from && !voiceState.slots.from) parts.push(`from ${pf.from}`);
+          if (pf.to && !voiceState.slots.to) parts.push(`to ${pf.to}`);
+          if (pf.date && !voiceState.slots.date) parts.push(pf.date);
+          if (pf.party && !voiceState.slots.party) parts.push(`${pf.party} passengers`);
+          if (pf.classId && !voiceState.slots.classId) parts.push(pf.classId);
+          if (parts.length > 0) {
+            dispatch({ type: 'UTTERANCE', text: parts.join(' '), demoToday });
+          } else if (res.spoken && res.provider && res.provider !== 'rules') {
+            appendTranscript('guide', res.spoken);
+            if (voiceSessionActiveRef.current && !screenReaderRef.current) {
+              void controllerRef.current?.speak(res.spoken, { resumeListening: true });
+            }
+          }
+        })
+        .catch(() => {
+          // Local deterministic reducer already handled the utterance
+        });
+    }
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      const t = window.setTimeout(() => handleStartVoice(), 180);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onSpacebar = () => {
+      if (!voiceSessionActiveRef.current || voiceState.paused || voiceState.stopped) {
+        handleStartVoice();
+      } else if (controllerState !== 'listening') {
+        void controllerRef.current?.resume();
+      } else {
+        handlePauseVoice();
+      }
+    };
+    window.addEventListener('mahsr:voice-spacebar', onSpacebar);
+    return () => window.removeEventListener('mahsr:voice-spacebar', onSpacebar);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceState.paused, voiceState.stopped, controllerState]);
 
   const handleStartVoice = () => {
     if (dictation.status === 'listening') dictation.abort();
