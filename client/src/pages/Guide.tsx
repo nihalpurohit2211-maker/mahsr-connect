@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { api } from '../services/api';
+import { api, apiUrl } from '../services/api';
 import { useDictation } from '../hooks/useDictation';
 import Icon from '../components/Icon';
 import {
@@ -302,7 +302,10 @@ export default function Guide({ navigate }: { navigate: (to: string) => void }) 
   // Single VoiceController instance owning mic, TTS, session/turn IDs
   useEffect(() => {
     const ctrl = new VoiceController(
-      {},
+      {
+        fetch: (input, init) =>
+          window.fetch(typeof input === 'string' ? apiUrl(input) : input, init),
+      },
       {
         onStateChange: (nextState, detail) => {
           setControllerState(nextState);

@@ -2,7 +2,7 @@ import './booking.css';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import QRCode from 'qrcode';
 import { useApp } from '../context/AppContext';
-import { api, ApiError } from '../services/api';
+import { api, apiUrl, ApiError } from '../services/api';
 import {
   hhmmToMinutes,
   loadStopPlaces,
@@ -593,7 +593,7 @@ export default function Review({ navigate }: { navigate: (to: string) => void })
           .catch(() => {});
       }
       if (insuranceOptIn) {
-        fetch(`/api/trips/${encodeURIComponent(b.bookingId)}/services`, {
+        fetch(apiUrl(`/api/trips/${encodeURIComponent(b.bookingId)}/services`), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

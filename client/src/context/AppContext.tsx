@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LANG_LABELS, translate, type Lang } from '../i18n/translations';
-import { api } from '../services/api';
+import { api, apiUrl } from '../services/api';
 import { readStoredTheme, THEME_STORAGE_KEY, type ResolvedTheme, type ThemeMode } from '../utils/theme';
 import { clearActiveBookingId, readActiveBookingId, writeActiveBookingId } from '../utils/account';
 import type {
@@ -664,7 +664,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const sarvamEnabledRef = useRef<boolean | null>(null);
 
   useEffect(() => {
-    fetch('/api/voice/status')
+    fetch(apiUrl('/api/voice/status'))
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data && typeof data.sarvamConfigured === 'boolean') {
@@ -726,7 +726,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       if (sarvamEnabledRef.current === true) {
         setSpeaking(true);
-        fetch('/api/voice/tts', {
+        fetch(apiUrl('/api/voice/tts'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text, lang }),

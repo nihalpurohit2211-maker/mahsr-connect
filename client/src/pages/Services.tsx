@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { api } from '../services/api';
+import { api, apiUrl } from '../services/api';
 import Icon from '../components/Icon';
 import '../styles/dashboard.css';
 
@@ -350,7 +350,7 @@ export default function Services({ navigate }: { navigate: (to: string) => void 
     setActionError('');
     setNotice('');
     try {
-      const res = await fetch(`/api/trips/${encodeURIComponent(activeTripId)}/services`, {
+      const res = await fetch(apiUrl(`/api/trips/${encodeURIComponent(activeTripId)}/services`), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ serviceId, action, status }),

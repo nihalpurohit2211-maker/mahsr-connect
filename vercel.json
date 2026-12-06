@@ -3,14 +3,14 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "functions": {
-    "api/handler.js": {
-      "includeFiles": "{data/scenario.json,node_modules/sql.js/dist/sql-wasm.wasm}"
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://mahsr-connect-8q41.onrender.com/api/:path*"
+    },
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
     }
-  },
-  "routes": [
-    { "src": "/api(?:/.*)?", "dest": "/api/handler" },
-    { "handle": "filesystem" },
-    { "src": "/(.*)", "dest": "/index.html" }
   ]
 }
